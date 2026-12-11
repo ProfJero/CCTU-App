@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { @apply bg-background text-on-surface font-sans; min-height: 100dvh; }
+  :focus-visible { outline: 2px solid #003366; outline-offset: 2px; }
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal; font-style: normal; line-height: 1; letter-spacing: normal;
+  text-transform: none; display: inline-block; white-space: nowrap; direction: ltr;
+  -webkit-font-smoothing: antialiased; font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  user-select: none;
+}
+.icon-fill { font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
+
+@layer components {
+  .card { @apply bg-white rounded-2xl border border-surface-container shadow-sm; }
+  .compact-card { background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border: 1px solid rgba(0,51,102,.08); border-radius: 20px; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-xl font-bold text-sm px-4 py-2.5 transition active:scale-[.97] disabled:opacity-50 disabled:pointer-events-none; }
+  .btn-gold { @apply btn bg-secondary-container text-primary hover:bg-[#e0b400] shadow-sm; }
+  .btn-navy { @apply btn bg-primary-container text-white hover:bg-primary; }
+  .btn-outline { @apply btn border border-outline-variant bg-white text-primary hover:bg-surface-container-low; }
+  .btn-ghost { @apply btn text-primary hover:bg-surface-container-low; }
+  .btn-danger { @apply btn bg-error text-white hover:opacity-90; }
+  .input { @apply w-full bg-surface-container-low border border-outline-variant rounded-xl text-[13px] px-3 py-2.5 outline-none transition focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 placeholder:text-outline; }
+  .label { @apply block text-[10px] font-bold uppercase tracking-wide text-primary mb-1; }
+  .chip { @apply whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold border border-outline-variant bg-white text-on-surface-variant transition hover:border-primary/40; }
+  .chip-active { @apply bg-primary-container text-white border-primary-container; }
+  .section-title { @apply text-title-md font-bold text-primary; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { scrollbar-width: none; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+}

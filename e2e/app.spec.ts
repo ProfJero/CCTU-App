@@ -1,0 +1,181 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const PW = process.env.E2E_PASSWORD ?? ''
+const STUDENT = process.env.E2E_STUDENT_ID ?? 'E2E0001'
+const SUPER = process.env.E2E_SUPER_EMAIL ?? 'e2e.super@test.local'
+const SHOTS = process.env.E2E_SHOTS // directory for screenshots, optional
+const stamp = Date.now().toString(36)
+
+function watchErrors(page: Page) {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message + (process.env.E2E_STACK ? '\n' + e.stack : '')))
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_BLOCKED|net::/.test(m.text())) errors.push(m.text()) })
+  return errors
+}
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${test.info().project.name}-${name}.png`, fullPage: false })
+}
+async function login(page: Page, id: string) {
+  await page.goto('/login')
+  await page.getByLabel('Student ID or Email').fill(id)
+  await page.getByLabel('Password', { exact: true }).fill(PW)
+  await page.getByRole('button', { name: /sign in|log in|login/i }).first().click()
+  await expect(page).toHaveURL(/\/home/)
+}
+const noHorizontalScroll = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1)
+
+test.describe('public', () => {
+  test('protected pages redirect to login', async ({ page }) => {
+    await page.goto('/toolkit')
+    await expect(page).toHaveURL(/\/login/)
+    await expect(page.getByLabel('Student ID or Email')).toBeVisible()
+    await noHorizontalScroll(page)
+    await shot(page, 'login')
+  })
+  test('register form validates passwords', async ({ page }) => {
+    await page.goto('/register')
+    await page.getByLabel('Full Name').fill('Test Person')
+    await page.getByLabel('Student ID').fill('TEST1234')
+    await page.getByLabel('Institutional Email').fill('someone@example.com')
+    await page.locator('#reg-password').fill('abcdefgh1')
+    await page.getByLabel('Confirm Password').fill('different1')
+    await shot(page, 'register')
+    // Browser-native validation or our toast must stop submission: still on /register.
+    await page.getByRole('button', { name: /create|sign up|register/i }).first().click()
+    await expect(page).toHaveURL(/\/register/)
+  })
+  test('wrong password is rejected', async ({ page }) => {
+    await page.goto('/login')
+    await page.getByLabel('Student ID or Email').fill(STUDENT)
+    await page.getByLabel('Password', { exact: true }).fill('wrong-password-123')
+    await page.getByRole('button', { name: /sign in|log in|login/i }).first().click()
+    await expect(page.getByText(/invalid|incorrect/i).first()).toBeVisible()
+    await expect(page).toHaveURL(/\/login/)
+  })
+  test('guidelines page is public', async ({ page }) => {
+    await page.goto('/guidelines')
+    await expect(page.getByRole('heading', { name: /community guidelines/i })).toBeVisible()
+  })
+  test('security headers and API guards', async ({ page }) => {
+    const r = await page.goto('/guidelines')
+    const h = r!.headers()
+    expect(h['content-security-policy']).toContain("frame-ancestors 'none'")
+    expect(h['x-frame-options']).toBe('DENY')
+    expect(h['strict-transport-security']).toContain('max-age')
+    const status = (path: string, init?: RequestInit) => page.evaluate(async ([p, i]) => (await fetch(p as string, i as RequestInit)).status, [path, init ?? {}] as const)
+    expect(await status('/api/auth/student-login', { method: 'POST', body: JSON.stringify({ studentId: '<script>', password: 'x' }) })).toBe(400)
+    expect([401, 503]).toContain(await status('/api/media/sign', { method: 'POST', body: JSON.stringify({ folder: 'news' }) }))
+    expect(await status('/api/dev/usage')).toBe(403)
+    expect(await status('/api/nope')).toBe(404)
+  })
+})
+
+test.describe('student', () => {
+  test.skip(!PW, 'E2E_PASSWORD not set')
+
+  test('core student journey', async ({ page }) => {
+    const errors = watchErrors(page)
+    await login(page, STUDENT) // Student-ID login goes through the API Worker
+    await expect(page.getByText(/E2E/).filter({ visible: true }).first()).toBeVisible()
+    await noHorizontalScroll(page)
+    await shot(page, 'home')
+
+    // Social Hub: post with hashtag + poll, like, comment
+    await page.goto('/community?tab=social')
+    const content = `Hello from e2e ${stamp} #e2etest`
+    await page.getByPlaceholder(/what's on your mind|share/i).first().fill(content)
+    await page.getByRole('button', { name: /^post$|^share$|publish/i }).first().click()
+    const post = page.locator('article', { hasText: content }).first()
+    await expect(post).toBeVisible()
+    await post.getByRole('button', { name: /like/i }).first().click()
+    await shot(page, 'social')
+
+    // Lost & found
+    await page.goto('/community?tab=lostfound')
+    await page.getByRole('button', { name: 'Report Lost' }).click()
+    await page.getByLabel('Item Name *').fill(`E2E bag ${stamp}`)
+    await page.getByLabel('Category *').selectOption('Other')
+    await page.getByLabel('Description *').fill('A test item from the automated suite')
+    await page.getByLabel('Location *').fill('Library')
+    await page.getByRole('button', { name: 'Submit' }).click()
+    await expect(page.getByText(`E2E bag ${stamp}`)).toBeVisible()
+
+    // Toolkit: task + today's schedule section
+    await page.goto('/toolkit')
+    await expect(page.getByRole('heading', { name: /today’s schedule/i })).toBeVisible()
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByLabel('Task *').fill(`E2E task ${stamp}`)
+    await page.getByRole('button', { name: 'Save task' }).click()
+    await expect(page.getByText(`E2E task ${stamp}`)).toBeVisible()
+    await noHorizontalScroll(page)
+    await shot(page, 'toolkit')
+
+    // Timetable preselects Computer Science
+    await page.goto('/toolkit/timetable')
+    await expect(page.getByRole('heading', { name: /Computer Science — Level 100/ })).toBeVisible()
+
+    // GPA (client-side only)
+    await page.goto('/toolkit/gpa')
+    await page.getByLabel('Score').first().fill('85')
+    await page.getByLabel('Score').nth(1).fill('62')
+    await expect(page.getByText('3.00').first()).toBeVisible()
+    await shot(page, 'gpa')
+
+    // SRC Voice anonymous feedback
+    await page.goto('/voice')
+    await page.getByLabel('Subject *').fill(`E2E concern ${stamp}`)
+    await page.getByLabel('Details *').fill('This is an automated test submission, please ignore.')
+    await page.getByText('Submit anonymously').click()
+    await page.getByRole('button', { name: 'Send to SRC' }).click()
+    await expect(page.getByRole('heading', { name: `E2E concern ${stamp}` })).toBeVisible()
+
+    // Hostels, events, clubs, docs, directory, profile render
+    for (const [path, heading] of [['/hostels', /find your hostel/i], ['/events', /events/i], ['/clubs', /clubs/i], ['/documents', /src documents/i], ['/directory', /campus directory/i], ['/toolkit/past-questions', /past questions/i], ['/profile', /my profile/i]] as const) {
+      await page.goto(path)
+      await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
+      await noHorizontalScroll(page)
+    }
+    await expect(page.getByAltText('Membership QR code')).toBeVisible()
+    await shot(page, 'profile')
+    await page.goto('/hostels')
+    await page.locator('button', { hasText: 'GH₵' }).nth(1).click()
+    await shot(page, 'hostel-detail')
+
+    // Students cannot open admin or developer pages
+    await page.goto('/admin')
+    await expect(page).toHaveURL(/\/home/)
+    await page.goto('/dev')
+    await expect(page).toHaveURL(/\/home/)
+
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('super admin', () => {
+  test.skip(!PW, 'E2E_PASSWORD not set')
+
+  test('admin panel and developer dashboard', async ({ page }) => {
+    const errors = watchErrors(page)
+    await login(page, SUPER) // email login goes directly to Supabase
+    await page.goto('/admin')
+    await expect(page.getByRole('heading', { name: 'Admin Panel' })).toBeVisible()
+    await expect(page.getByText('Registered students')).toBeVisible()
+    await shot(page, 'admin')
+    await page.goto('/admin?tab=feedback')
+    const fb = page.locator('form', { hasText: 'E2E concern' }).first()
+    await expect(fb).toBeVisible()
+    await expect(fb.getByText('Anonymous student')).toBeVisible()
+    await page.goto('/admin?tab=news')
+    await expect(page.getByRole('button', { name: 'New', exact: true })).toBeVisible()
+    await page.goto('/admin?tab=users')
+    await expect(page.getByText('E2E Student').filter({ visible: true }).first()).toBeVisible()
+    await page.goto('/dev')
+    await expect(page.getByRole('heading', { name: 'Developer Dashboard' })).toBeVisible()
+    await expect(page.getByText('Database size')).toBeVisible()
+    await expect(page.getByText('cctu-retention')).toBeVisible()
+    await noHorizontalScroll(page)
+    await shot(page, 'dev')
+    expect(errors).toEqual([])
+  })
+})

@@ -1,0 +1,431 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import clsx from 'clsx'
+import { useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../auth/AuthProvider'
+import { Badge, ChipRow, EmptyState, ErrorState, Icon, PageHeader, SearchBox, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
+import { friendlyError, supabase, unwrap } from '../lib/supabase'
+import type { Booking, Feedback, Role } from '../lib/types'
+import { formatDate, timeAgo } from '../lib/utils'
+import { FEEDBACK_TONE } from '../pages/Voice'
+import { COLLECTIONS } from './config'
+import { CrudManager } from './CrudManager'
+
+const OPS = [
+  { key: 'overview', label: 'Overview', icon: 'space_dashboard' },
+  { key: 'feedback', label: 'SRC Voice inbox', icon: 'inbox' },
+  { key: 'bookings', label: 'Hostel requests', icon: 'bed' },
+  { key: 'reports', label: 'Moderation', icon: 'flag' },
+  { key: 'users', label: 'Users & roles', icon: 'manage_accounts' },
+  { key: 'broadcast', label: 'Broadcast', icon: 'campaign' },
+  { key: 'audit', label: 'Audit log', icon: 'history' },
+]
+
+export default function AdminPage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') ?? 'overview'
+  const collection = COLLECTIONS.find((c) => c.table === tab)
+  const all = [...OPS, ...COLLECTIONS.map((c) => ({ key: c.table, label: c.label, icon: c.icon }))]
+  const current = all.find((t) => t.key === tab) ?? OPS[0]
+  return (
+    <div className="mx-auto max-w-7xl">
+      <PageHeader icon="admin_panel_settings" title="Admin Panel" subtitle="Manage content, respond to students and keep the community safe." />
+      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
+        <nav className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0" aria-label="Admin sections">
+          <p className="hidden px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-outline lg:block">Operations</p>
+          {OPS.map((t) => <TabButton key={t.key} t={t} active={tab === t.key} onClick={() => setParams({ tab: t.key })} />)}
+          <p className="hidden px-3 pb-1 pt-4 text-[10px] font-bold uppercase tracking-wider text-outline lg:block">Content</p>
+          {COLLECTIONS.map((c) => <TabButton key={c.table} t={{ key: c.table, label: c.label, icon: c.icon }} active={tab === c.table} onClick={() => setParams({ tab: c.table })} />)}
+        </nav>
+        <section className="min-w-0">
+          <h2 className="mb-4 flex items-center gap-2 text-lg font-extrabold text-primary"><Icon name={current.icon} /> {current.label}</h2>
+          {collection ? <CrudManager key={collection.table} c={collection} />
+            : tab === 'feedback' ? <FeedbackInbox />
+            : tab === 'bookings' ? <BookingRequests />
+            : tab === 'reports' ? <Reports />
+            : tab === 'users' ? <Users />
+            : tab === 'broadcast' ? <Broadcast />
+            : tab === 'audit' ? <Audit />
+            : <Overview go={(k) => setParams({ tab: k })} />}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function TabButton({ t, active, onClick }: { t: { key: string; label: string; icon: string }; active: boolean; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className={clsx('flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition', active ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface-container-low')}>
+      <Icon name={t.icon} className="text-lg" /> {t.label}
+    </button>
+  )
+}
+
+// ---------------------------------------------------------------- overview
+function Overview({ go }: { go: (k: string) => void }) {
+  const { isSuperAdmin } = useAuth()
+  const q = useQuery({ queryKey: ['admin', 'overview'], staleTime: 60_000, queryFn: async () => unwrap(await supabase.rpc('admin_overview')) as Record<string, number> })
+  const tiles = [
+    { k: 'students', label: 'Registered students', icon: 'school', to: 'users' },
+    { k: 'new_this_week', label: 'New this week', icon: 'person_add', to: 'users' },
+    { k: 'open_feedback', label: 'Open SRC Voice issues', icon: 'inbox', to: 'feedback', alert: true },
+    { k: 'pending_bookings', label: 'Pending hostel requests', icon: 'bed', to: 'bookings', alert: true },
+    { k: 'open_reports', label: 'Open reports', icon: 'flag', to: 'reports', alert: true },
+    { k: 'posts_today', label: 'Posts today', icon: 'forum', to: '' },
+    { k: 'open_lost_found', label: 'Open lost & found', icon: 'search', to: '' },
+  ]
+  if (q.isLoading) return <Skeleton className="h-48" />
+  if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+        {tiles.map((t) => {
+          const n = q.data?.[t.k] ?? 0
+          return (
+            <button key={t.k} onClick={() => t.to && go(t.to)} className={clsx('card p-4 text-left', t.to && 'hover:shadow-md', t.alert && n > 0 && 'ring-2 ring-secondary-container')}>
+              <Icon name={t.icon} className="text-primary" />
+              <p className="mt-2 text-3xl font-black text-primary">{n.toLocaleString()}</p>
+              <p className="text-xs text-on-surface-variant">{t.label}</p>
+            </button>
+          )
+        })}
+      </div>
+      {isSuperAdmin && <Link to="/dev" className="btn-outline mt-5 inline-flex"><Icon name="monitoring" className="text-base" /> Open developer dashboard</Link>}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- feedback
+type AdminFeedback = Feedback & { sender_name: string | null; sender_student_id: string | null }
+function FeedbackInbox() {
+  const [status, setStatus] = useState('open')
+  const q = useQuery({
+    queryKey: ['admin', 'feedback', status],
+    staleTime: 60_000,
+    queryFn: async () => unwrap(await supabase.rpc('admin_list_feedback', { p_status: status === 'all' ? null : status, p_limit: 50, p_offset: 0 })) as AdminFeedback[],
+  })
+  return (
+    <>
+      <div className="mb-4"><ChipRow value={status} onChange={setStatus} options={[{ value: 'open', label: 'Open' }, { value: 'in_review', label: 'In review' }, { value: 'resolved', label: 'Resolved' }, { value: 'closed', label: 'Closed' }, { value: 'all', label: 'All' }]} /></div>
+      {q.isLoading && <Skeleton className="h-40" />}
+      {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
+      {q.data?.length === 0 && <EmptyState icon="inbox" title="Inbox zero 🎉" />}
+      <div className="space-y-3">{q.data?.map((f) => <FeedbackItem key={f.id} f={f} />)}</div>
+    </>
+  )
+}
+
+function FeedbackItem({ f }: { f: AdminFeedback }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [reply, setReply] = useState(f.admin_response ?? '')
+  const [status, setStatus] = useState(f.status)
+  const [busy, setBusy] = useState(false)
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    const { error } = await supabase.from('feedback').update({ status, admin_response: reply.trim() || null }).eq('id', f.id)
+    setBusy(false)
+    if (error) return toast(friendlyError(error), true)
+    toast('Response saved — the student has been notified')
+    void qc.invalidateQueries({ queryKey: ['admin'] })
+  }
+  return (
+    <form onSubmit={save} className="card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-bold uppercase text-secondary">{f.category} • {timeAgo(f.created_at)}</p>
+          <h3 className="font-bold text-primary">{f.subject}</h3>
+          <p className="text-[11px] text-on-surface-variant">{f.anonymous ? '🕶 Anonymous student' : `${f.sender_name ?? 'Unknown'} (${f.sender_student_id ?? '—'})`}</p>
+        </div>
+        <Badge tone={FEEDBACK_TONE[f.status]}>{f.status.replace('_', ' ')}</Badge>
+      </div>
+      <p className="mt-2 whitespace-pre-line text-sm">{f.message}</p>
+      <textarea className="input mt-3 h-20" placeholder="Write a response the student will see…" maxLength={2000} value={reply} onChange={(e) => setReply(e.target.value)} aria-label="Response" />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <select className="input !w-auto" value={status} onChange={(e) => setStatus(e.target.value as Feedback['status'])} aria-label="Status">
+          {['open', 'in_review', 'resolved', 'closed'].map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+        </select>
+        <button className="btn-navy" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Save'}</button>
+      </div>
+    </form>
+  )
+}
+
+// ---------------------------------------------------------------- bookings
+type AdminBooking = Booking & { user?: { full_name: string; student_id: string | null } | null }
+function BookingRequests() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [status, setStatus] = useState('pending')
+  const q = useQuery({
+    queryKey: ['admin', 'bookings', status],
+    staleTime: 60_000,
+    queryFn: async () => {
+      let b = supabase.from('hostel_bookings').select('*, hostel:hostels(name), user:profiles!bookings_user_profile_fk(full_name,student_id)').order('created_at', { ascending: false }).limit(100)
+      if (status !== 'all') b = b.eq('status', status)
+      return unwrap(await b) as AdminBooking[]
+    },
+  })
+  async function act(b: AdminBooking, s: Booking['status']) {
+    const note = s === 'cancelled' ? null : window.prompt('Optional note to the student (e.g. room number, payment instructions):', b.admin_note ?? '')
+    if (note === null && s !== 'cancelled' && !window.confirm(`Mark as ${s} without a note?`)) return
+    const { error } = await supabase.from('hostel_bookings').update({ status: s, admin_note: note || b.admin_note }).eq('id', b.id)
+    if (error) return toast(friendlyError(error), true)
+    toast(`Request ${s} — student notified`)
+    void qc.invalidateQueries({ queryKey: ['admin'] })
+  }
+  return (
+    <>
+      <div className="mb-4"><ChipRow value={status} onChange={setStatus} options={['pending', 'waitlisted', 'approved', 'declined', 'cancelled', 'all'].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))} /></div>
+      {q.isLoading && <Skeleton className="h-40" />}
+      {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
+      {q.data?.length === 0 && <EmptyState icon="bed" title="No requests" />}
+      <div className="space-y-3">
+        {q.data?.map((b) => (
+          <div key={b.id} className="card p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-primary">{b.hostel?.name}</h3>
+                <p className="text-xs text-on-surface-variant">{b.user?.full_name} ({b.user?.student_id ?? '—'}) • {b.room_type ?? 'Any room'} • <a className="font-semibold text-primary" href={`tel:${b.phone}`}>{b.phone}</a></p>
+                <p className="text-[11px] text-outline">{formatDate(b.created_at)}</p>
+              </div>
+              <Badge tone={b.status === 'approved' ? 'green' : b.status === 'declined' ? 'red' : 'gold'}>{b.status}</Badge>
+            </div>
+            {b.message && <p className="mt-2 text-sm">“{b.message}”</p>}
+            {b.admin_note && <p className="mt-1 text-xs text-on-surface-variant">Note: {b.admin_note}</p>}
+            {['pending', 'waitlisted'].includes(b.status) && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button className="btn-navy !py-1.5 text-xs" onClick={() => act(b, 'approved')}>Approve</button>
+                {b.status === 'pending' && <button className="btn-outline !py-1.5 text-xs" onClick={() => act(b, 'waitlisted')}>Waitlist</button>}
+                <button className="btn-ghost !py-1.5 text-xs text-error" onClick={() => act(b, 'declined')}>Decline</button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+// ----------------------------------------------------------------- reports
+interface Report { id: string; reporter_id: string; target_type: 'post' | 'comment' | 'lost_found' | 'listing'; target_id: string; reason: string; status: string; created_at: string }
+const TARGET_TABLE = { post: 'posts', comment: 'comments', lost_found: 'lost_found', listing: 'marketplace' } as const
+
+function Reports() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const { confirm, dialog } = useConfirm()
+  const [status, setStatus] = useState('open')
+  const q = useQuery({
+    queryKey: ['admin', 'reports', status],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const reports = unwrap(await supabase.from('reports').select('*').eq('status', status).order('created_at', { ascending: false }).limit(50)) as Report[]
+      // Fetch the reported content in one query per type.
+      const targets: Record<string, Record<string, any>> = {}
+      for (const type of Object.keys(TARGET_TABLE) as Report['target_type'][]) {
+        const ids = [...new Set(reports.filter((r) => r.target_type === type).map((r) => r.target_id))]
+        if (!ids.length) continue
+        const rows = unwrap(await supabase.from(TARGET_TABLE[type]).select('*').in('id', ids)) as Record<string, any>[]
+        for (const row of rows) targets[row.id] = row
+      }
+      return { reports, targets }
+    },
+  })
+  async function resolve(r: Report, action: 'hide' | 'delete' | 'dismiss') {
+    const table = TARGET_TABLE[r.target_type]
+    if (action === 'delete' && !(await confirm('Permanently delete this content?'))) return
+    if (action !== 'dismiss') {
+      const res = action === 'hide' ? await supabase.from(table).update({ is_hidden: true }).eq('id', r.target_id) : await supabase.from(table).delete().eq('id', r.target_id)
+      if (res.error) return toast(friendlyError(res.error), true)
+    }
+    // Close every open report about the same item.
+    const { error } = await supabase.from('reports').update({ status: action === 'dismiss' ? 'dismissed' : 'actioned' }).eq('target_id', r.target_id).eq('status', 'open')
+    if (error) return toast(friendlyError(error), true)
+    toast(action === 'dismiss' ? 'Report dismissed' : 'Content removed')
+    void qc.invalidateQueries({ queryKey: ['admin'] })
+    void qc.invalidateQueries({ queryKey: ['feed'] })
+  }
+  return (
+    <>
+      <div className="mb-4"><ChipRow value={status} onChange={setStatus} options={[{ value: 'open', label: 'Open' }, { value: 'actioned', label: 'Actioned' }, { value: 'dismissed', label: 'Dismissed' }]} /></div>
+      {q.isLoading && <Skeleton className="h-40" />}
+      {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
+      {q.data?.reports.length === 0 && <EmptyState icon="verified_user" title="No reports" />}
+      <div className="space-y-3">
+        {q.data?.reports.map((r) => {
+          const t = q.data.targets[r.target_id]
+          return (
+            <div key={r.id} className="card p-4">
+              <p className="text-[11px] font-bold uppercase text-error">{r.target_type.replace('_', ' ')} • reported {timeAgo(r.created_at)}</p>
+              <p className="text-sm"><b>Reason:</b> {r.reason}</p>
+              <div className="mt-2 rounded-xl bg-surface-container-low p-3 text-sm">
+                {t ? <>{t.title && <p className="font-bold">{t.title}</p>}<p className="line-clamp-4 whitespace-pre-line">{t.content ?? t.description}</p>{t.is_hidden && <Badge tone="grey">hidden</Badge>}</> : <i className="text-outline">Content already deleted</i>}
+                {r.target_type === 'post' && t && <Link to={`/post/${t.id}`} className="mt-1 inline-block text-xs font-bold text-primary">Open post →</Link>}
+              </div>
+              {r.status === 'open' && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {t && r.target_type !== 'comment' && <button className="btn-navy !py-1.5 text-xs" onClick={() => resolve(r, 'hide')}>Hide</button>}
+                  {t && <button className="btn-danger !py-1.5 text-xs" onClick={() => resolve(r, 'delete')}>Delete</button>}
+                  <button className="btn-outline !py-1.5 text-xs" onClick={() => resolve(r, 'dismiss')}>Dismiss</button>
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      {dialog}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------- users
+interface AdminUser { id: string; full_name: string; student_id: string | null; email: string | null; phone: string | null; department: string | null; level: string | null; role: Role; is_suspended: boolean; created_at: string; last_sign_in_at: string | null }
+function Users() {
+  const { profile, isSuperAdmin } = useAuth()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const { confirm, dialog } = useConfirm()
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(0)
+  const q = useQuery({
+    queryKey: ['admin', 'users', search, page],
+    staleTime: 30_000,
+    queryFn: async () => unwrap(await supabase.rpc('admin_list_users', { p_search: search.trim() || null, p_limit: 25, p_offset: page * 25 })) as AdminUser[],
+  })
+  async function setRole(u: AdminUser, role: Role) {
+    if (!(await confirm(`Make ${u.full_name} a ${role.replace('_', ' ')}?`))) return
+    const { error } = await supabase.rpc('admin_set_role', { p_user: u.id, p_role: role })
+    if (error) return toast(friendlyError(error), true)
+    toast('Role updated')
+    void qc.invalidateQueries({ queryKey: ['admin', 'users'] })
+  }
+  async function suspend(u: AdminUser) {
+    if (!(await confirm(u.is_suspended ? `Restore ${u.full_name}?` : `Suspend ${u.full_name}? They will be able to read but not post.`))) return
+    const { error } = await supabase.rpc('admin_set_suspended', { p_user: u.id, p_suspended: !u.is_suspended })
+    if (error) return toast(friendlyError(error), true)
+    toast(u.is_suspended ? 'User restored' : 'User suspended')
+    void qc.invalidateQueries({ queryKey: ['admin', 'users'] })
+  }
+  return (
+    <>
+      <div className="mb-4"><SearchBox value={search} onChange={(v) => { setSearch(v); setPage(0) }} placeholder="Search name, student ID or email…" /></div>
+      {q.isLoading && <Skeleton className="h-40" />}
+      {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
+      {q.data?.length === 0 && <EmptyState title="No users found" />}
+      <div className="card divide-y divide-outline-variant/40">
+        {q.data?.map((u) => (
+          <div key={u.id} className="flex flex-wrap items-center gap-3 p-3">
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2 text-sm font-semibold text-primary">{u.full_name}{u.role !== 'student' && <Badge tone="gold">{u.role.replace('_', ' ')}</Badge>}{u.is_suspended && <Badge tone="red">suspended</Badge>}</p>
+              <p className="truncate text-[11px] text-on-surface-variant">{u.student_id ?? '—'} • {u.email} • {u.department ?? 'no dept'}{u.level ? ` L${u.level}` : ''}</p>
+              <p className="text-[10px] text-outline">Joined {formatDate(u.created_at)} • last seen {u.last_sign_in_at ? timeAgo(u.last_sign_in_at) : 'never'}</p>
+            </div>
+            {u.id !== profile?.id && (
+              <div className="flex flex-wrap gap-1">
+                {isSuperAdmin && (
+                  <select className="input !w-auto !py-1 text-xs" value={u.role} onChange={(e) => setRole(u, e.target.value as Role)} aria-label={`Role for ${u.full_name}`}>
+                    <option value="student">student</option><option value="admin">admin</option><option value="super_admin">super admin</option>
+                  </select>
+                )}
+                {(isSuperAdmin || u.role === 'student') && <button className={u.is_suspended ? 'btn-outline !py-1 text-xs' : 'btn-ghost !py-1 text-xs text-error'} onClick={() => suspend(u)}>{u.is_suspended ? 'Restore' : 'Suspend'}</button>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex justify-between">
+        <button className="btn-ghost text-xs" disabled={page === 0} onClick={() => setPage(page - 1)}>← Previous</button>
+        <button className="btn-ghost text-xs" disabled={(q.data?.length ?? 0) < 25} onClick={() => setPage(page + 1)}>Next →</button>
+      </div>
+      {!isSuperAdmin && <p className="mt-3 text-[11px] text-outline">Only super admins can change roles or suspend admins.</p>}
+      {dialog}
+    </>
+  )
+}
+
+// --------------------------------------------------------------- broadcast
+function Broadcast() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [f, setF] = useState({ title: '', body: '', link: '', icon: 'campaign' })
+  const [busy, setBusy] = useState(false)
+  const recent = useQuery({
+    queryKey: ['admin', 'broadcasts'],
+    staleTime: 60_000,
+    queryFn: async () => unwrap(await supabase.from('notifications').select('*').is('user_id', null).order('created_at', { ascending: false }).limit(20)) as { id: string; title: string; body: string; created_at: string }[],
+  })
+  async function send(e: FormEvent) {
+    e.preventDefault()
+    if (f.link && !f.link.startsWith('/')) return toast('Links must be in-app paths like /events', true)
+    setBusy(true)
+    // One row with user_id = null reaches every student (no per-user fan-out = tiny DB footprint).
+    const { error } = await supabase.from('notifications').insert({ title: f.title, body: f.body, link: f.link || null, icon: f.icon, user_id: null })
+    setBusy(false)
+    if (error) return toast(friendlyError(error), true)
+    toast('Broadcast sent to all students')
+    setF({ title: '', body: '', link: '', icon: 'campaign' })
+    void qc.invalidateQueries({ queryKey: ['admin', 'broadcasts'] })
+  }
+  async function remove(id: string) {
+    const { error } = await supabase.from('notifications').delete().eq('id', id)
+    if (error) return toast(friendlyError(error), true)
+    void qc.invalidateQueries({ queryKey: ['admin', 'broadcasts'] })
+  }
+  return (
+    <div className="grid gap-5 xl:grid-cols-2">
+      <form onSubmit={send} className="card space-y-3 p-5">
+        <div><label className="label" htmlFor="bc-title">Title *</label><input id="bc-title" className="input" required minLength={2} maxLength={120} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></div>
+        <div><label className="label" htmlFor="bc-body">Message</label><textarea id="bc-body" className="input h-24" maxLength={500} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></div>
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className="label" htmlFor="bc-link">Link (optional)</label><input id="bc-link" className="input" placeholder="/events" maxLength={200} value={f.link} onChange={(e) => setF({ ...f, link: e.target.value })} /></div>
+          <div><label className="label" htmlFor="bc-icon">Icon</label><select id="bc-icon" className="input" value={f.icon} onChange={(e) => setF({ ...f, icon: e.target.value })}>{['campaign', 'warning', 'event', 'school', 'celebration', 'info', 'how_to_vote'].map((i) => <option key={i}>{i}</option>)}</select></div>
+        </div>
+        <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Send to everyone'}</button>
+        <p className="text-[11px] text-outline">Publishing a news article also notifies everyone automatically.</p>
+      </form>
+      <div>
+        <h3 className="mb-2 text-sm font-bold text-primary">Recent broadcasts</h3>
+        <div className="card divide-y divide-outline-variant/40">
+          {recent.data?.map((n) => (
+            <div key={n.id} className="flex items-start gap-2 p-3">
+              <div className="min-w-0 flex-1"><p className="text-sm font-semibold">{n.title}</p><p className="line-clamp-2 text-xs text-on-surface-variant">{n.body}</p><p className="text-[10px] text-outline">{timeAgo(n.created_at)}</p></div>
+              <button className="text-outline hover:text-error" aria-label="Delete broadcast" onClick={() => remove(n.id)}><Icon name="delete" className="text-lg" /></button>
+            </div>
+          ))}
+          {recent.data?.length === 0 && <p className="p-4 text-sm text-outline">None yet</p>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------- audit
+function Audit() {
+  const q = useQuery({
+    queryKey: ['admin', 'audit'],
+    staleTime: 60_000,
+    queryFn: async () => unwrap(await supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(100)) as { id: number; actor_id: string | null; action: string; target_table: string | null; target_id: string | null; details: any; created_at: string }[],
+  })
+  if (q.isLoading) return <Skeleton className="h-40" />
+  if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
+  if (!q.data?.length) return <EmptyState icon="history" title="No admin activity yet" />
+  return (
+    <div className="card overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <thead><tr className="border-b border-outline-variant text-[10px] uppercase text-outline"><th className="p-3">When</th><th className="p-3">Action</th><th className="p-3">Table</th><th className="p-3">Details</th></tr></thead>
+        <tbody>
+          {q.data.map((a) => (
+            <tr key={a.id} className="border-b border-outline-variant/30 align-top">
+              <td className="whitespace-nowrap p-3">{timeAgo(a.created_at)}</td>
+              <td className="p-3 font-bold">{a.action}</td>
+              <td className="p-3">{a.target_table}</td>
+              <td className="max-w-md truncate p-3 font-mono text-[10px] text-on-surface-variant" title={JSON.stringify(a.details)}>{a.details?.title ?? a.details?.name ?? JSON.stringify(a.details)?.slice(0, 120)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}

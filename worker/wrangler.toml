@@ -1,0 +1,28 @@
+# cctu-api — standalone Worker, linked to the `cctu` Pages project via a service binding.
+name = "cctu-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+SUPABASE_URL = "https://varegjmtcpvmalavmnzm.supabase.co"
+# Public (RLS-protected) anon key — safe to ship to browsers.
+SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZhcmVnam10Y3B2bWFsYXZtbnptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5Nzg0MDIsImV4cCI6MjExMjU1NDQwMn0.3FFgAll5RstEVnLO8C4GxRU-cYn-JQiou2gmZho7nNA"
+ALLOWED_ORIGINS = "https://cctu.pages.dev,http://localhost:5173,http://localhost:4173"
+
+# Secrets (set with `wrangler secret put <NAME>` or in the Cloudflare dashboard):
+#   WORKER_DB_KEY          shared key whose SHA-256 is stored in private.config
+#   CLOUDINARY_CLOUD_NAME  CLOUDINARY_API_KEY  CLOUDINARY_API_SECRET
+
+[[ratelimits]]
+name = "LOGIN_RL"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "API_RL"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
+[observability]
+enabled = true

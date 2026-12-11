@@ -1,0 +1,9 @@
+# Cloudflare Pages project `cctu` -> https://cctu.pages.dev
+name = "cctu"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-01"
+
+# Link the separate API Worker into the Pages site (/api/* is forwarded to it).
+[[services]]
+binding = "API"
+service = "cctu-api"
