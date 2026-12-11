@@ -67,11 +67,17 @@ function TodaySchedule() {
       ) : (
         <ol className="space-y-2">
           {slots.map((s, i) => (
-            <li key={i} className="flex items-center gap-3 rounded-xl border border-outline-variant/40 p-3">
-              <span className="w-28 shrink-0 text-xs font-bold text-primary">{s.time}</span>
-              <span className="min-w-0 flex-1 text-sm">{s.subject ?? 'Class session'}</span>
-              {s.room && <Badge tone="gold">{s.room}</Badge>}
-              {s.lecturer && <span className="text-[11px] text-outline">{s.lecturer}</span>}
+            <li key={i} className="flex items-start gap-3 rounded-xl border border-outline-variant/40 p-3">
+              <span className="w-24 shrink-0 pt-0.5 text-xs font-bold text-primary sm:w-28">{s.time}</span>
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-sm">{s.subject ?? 'Class session'}</p>
+                {(s.room || s.lecturer) && (
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {s.room && <Badge tone="gold">{s.room}</Badge>}
+                    {s.lecturer && <span className="text-[11px] text-outline">{s.lecturer}</span>}
+                  </p>
+                )}
+              </div>
             </li>
           ))}
         </ol>

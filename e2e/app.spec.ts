@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 const PW = process.env.E2E_PASSWORD ?? ''
-const STUDENT = process.env.E2E_STUDENT_ID ?? 'E2E0001'
+const STUDENT = process.env.E2E_STUDENT_ID ?? '0999000101'
+const UNVERIFIED = process.env.E2E_UNVERIFIED_EMAIL ?? 'e2e.unverified@test.local'
 const SUPER = process.env.E2E_SUPER_EMAIL ?? 'e2e.super@test.local'
 const SHOTS = process.env.E2E_SHOTS // directory for screenshots, optional
 const stamp = Date.now().toString(36)
@@ -36,8 +37,8 @@ test.describe('public', () => {
   test('register form validates passwords', async ({ page }) => {
     await page.goto('/register')
     await page.getByLabel('Full Name').fill('Test Person')
-    await page.getByLabel('Student ID').fill('TEST1234')
-    await page.getByLabel('Institutional Email').fill('someone@example.com')
+    await page.getByLabel('Student ID').fill('0999123456')
+    await page.getByLabel('Email', { exact: true }).fill('someone@example.com')
     await page.locator('#reg-password').fill('abcdefgh1')
     await page.getByLabel('Confirm Password').fill('different1')
     await shot(page, 'register')
@@ -52,6 +53,38 @@ test.describe('public', () => {
     await page.getByRole('button', { name: /sign in|log in|login/i }).first().click()
     await expect(page.getByText(/invalid|incorrect/i).first()).toBeVisible()
     await expect(page).toHaveURL(/\/login/)
+  })
+  test('unknown pages show a friendly 404', async ({ page }) => {
+    await page.goto('/this-page-does-not-exist')
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
+    await expect(page.getByRole('link', { name: /sign in|go home|home/i }).first()).toBeVisible()
+    await noHorizontalScroll(page)
+  })
+  test('external links go through the leaving page', async ({ page }) => {
+    await page.goto('/out?to=' + encodeURIComponent('https://example.com/page'))
+    await expect(page.getByRole('heading', { name: /leaving CCTU SRC for example\.com/i })).toBeVisible()
+    await page.goto('/out?to=' + encodeURIComponent('javascript:alert(1)'))
+    await expect(page.getByRole('heading', { name: /can’t be opened/ })).toBeVisible()
+    await page.goto('/out?to=' + encodeURIComponent('http://example.com'))
+    await expect(page.getByRole('heading', { name: /can’t be opened/ })).toBeVisible()
+  })
+  test('unknown SRC card codes say so', async ({ page }) => {
+    await page.goto('/c/AAAAAAAAAAAAAAAAAAAAAAAA')
+    await expect(page.getByRole('heading', { name: 'Card not found' })).toBeVisible()
+    await noHorizontalScroll(page)
+  })
+  test('PWA manifest and service worker', async ({ page }) => {
+    const r = await page.request.get('/manifest.webmanifest')
+    const m = await r.json()
+    expect(m.id).toBeTruthy()
+    expect(m.icons.some((i: { purpose?: string }) => i.purpose?.includes('maskable'))).toBe(true)
+    expect(m.shortcuts.map((s: { url: string }) => s.url)).toEqual(expect.arrayContaining(['/community/social', '/community/marketplace']))
+    expect(m.screenshots.length).toBeGreaterThanOrEqual(2)
+    for (const s of m.screenshots) expect((await page.request.get(s.src)).status()).toBe(200)
+    expect((await page.request.get('/sw.js')).status()).toBe(200)
+    expect((await page.request.get('/push-sw.js')).status()).toBe(200)
+    await page.goto('/login')
+    await page.waitForFunction(() => navigator.serviceWorker?.controller !== undefined && navigator.serviceWorker.ready.then(() => true))
   })
   test('guidelines page is public', async ({ page }) => {
     await page.goto('/guidelines')
@@ -68,6 +101,11 @@ test.describe('public', () => {
     expect([401, 503]).toContain(await status('/api/media/sign', { method: 'POST', body: JSON.stringify({ folder: 'news' }) }))
     expect(await status('/api/dev/usage')).toBe(403)
     expect(await status('/api/nope')).toBe(404)
+    expect(await status('/api/push/broadcast', { method: 'POST', body: JSON.stringify({ title: 'hi' }) })).toBe(403)
+    expect(await status('/api/account/delete', { method: 'POST', body: JSON.stringify({ confirm: 'DELETE' }) })).toBe(401)
+    expect(await status('/api/verification/photo?user=00000000-0000-0000-0000-000000000000')).toBe(403)
+    expect(await status('/api/cards/report', { method: 'POST', body: JSON.stringify({ code: 'x', reason: 'x' }) })).toBe(400)
+    expect(h['content-security-policy']).not.toContain('unsplash')
   })
 })
 
@@ -83,6 +121,7 @@ test.describe('student', () => {
 
     // Social Hub: post with hashtag + poll, like, comment
     await page.goto('/community?tab=social')
+    await expect(page).toHaveURL(/\/community\/social$/)
     const content = `Hello from e2e ${stamp} #e2etest`
     await page.getByPlaceholder(/what's on your mind|share/i).first().fill(content)
     await page.getByRole('button', { name: /^post$|^share$|publish/i }).first().click()
@@ -93,6 +132,7 @@ test.describe('student', () => {
 
     // Lost & found
     await page.goto('/community?tab=lostfound')
+    await expect(page).toHaveURL(/\/community\/lost-found$/)
     await page.getByRole('button', { name: 'Report Lost' }).click()
     await page.getByLabel('Item Name *').fill(`E2E bag ${stamp}`)
     await page.getByLabel('Category *').selectOption('Other')
@@ -136,8 +176,39 @@ test.describe('student', () => {
       await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible()
       await noHorizontalScroll(page)
     }
-    await expect(page.getByAltText('Membership QR code')).toBeVisible()
+    await expect(page.getByAltText('SRC card QR code')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'My QR link' })).toBeVisible()
     await shot(page, 'profile')
+    // The QR opens the public card page, which shows no student ID or email.
+    const cardHref = await page.getByRole('link', { name: /preview what people see/i }).getAttribute('href')
+    expect(cardHref).toMatch(/^https:\/\/cctu\.pages\.dev\/c\/[A-Za-z0-9_-]{20,40}$/)
+    await page.goto(new URL(cardHref!).pathname)
+    await expect(page.getByRole('heading', { name: /E2E Student/ })).toBeVisible()
+    await expect(page.getByText(STUDENT)).toHaveCount(0)
+    await shot(page, 'card')
+
+    // More sheet groups and the new routes
+    await page.goto('/home')
+    if (test.info().project.name === 'mobile') {
+      await page.getByRole('button', { name: 'More' }).click()
+      for (const g of ['Community', 'Campus', 'SRC', 'Me']) await expect(page.getByRole('heading', { name: g, exact: true })).toBeVisible()
+      await shot(page, 'more')
+      await page.keyboard.press('Escape')
+    } else {
+      // Desktop: the sidebar carries the same groups.
+      for (const g of ['Community', 'Campus', 'SRC', 'Me']) await expect(page.getByRole('button', { name: g, exact: true })).toBeVisible()
+    }
+    for (const path of ['/community/marketplace', '/community/executives']) {
+      await page.goto(path)
+      await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link', { name: /marketplace|executives/i }).and(page.locator('[aria-current="page"]'))).toBeVisible()
+      await noHorizontalScroll(page)
+    }
+    await page.goto('/community/executives')
+    await expect(page.getByText(/Executive profiles coming soon/)).toBeVisible()
+    await page.goto('/settings')
+    await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Delete my account' })).toBeVisible()
+    await noHorizontalScroll(page)
     await page.goto('/hostels')
     await page.locator('button', { hasText: 'GH₵' }).nth(1).click()
     await shot(page, 'hostel-detail')
@@ -148,6 +219,22 @@ test.describe('student', () => {
     await page.goto('/dev')
     await expect(page).toHaveURL(/\/home/)
 
+    expect(errors).toEqual([])
+  })
+
+  test('unverified students can browse but not post', async ({ page }) => {
+    const errors = watchErrors(page)
+    await login(page, UNVERIFIED)
+    await expect(page.getByText(/verification is with the SRC/)).toBeVisible()
+    await expect(page.getByRole('link', { name: 'View status' })).toBeVisible()
+    await page.goto('/community/social')
+    await expect(page.getByText(/Only verified students can/).first()).toBeVisible()
+    await expect(page.getByPlaceholder(/what's on your mind|share/i)).toHaveCount(0)
+    await page.goto('/profile')
+    await expect(page.getByText('Pending verification').first()).toBeVisible()
+    await expect(page.getByAltText('SRC card QR code')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Get verified' })).toBeVisible()
+    await shot(page, 'unverified-profile')
     expect(errors).toEqual([])
   })
 })
@@ -170,6 +257,13 @@ test.describe('super admin', () => {
     await expect(page.getByRole('button', { name: 'New', exact: true })).toBeVisible()
     await page.goto('/admin?tab=users')
     await expect(page.getByText('E2E Student').filter({ visible: true }).first()).toBeVisible()
+    await page.goto('/admin?tab=verification')
+    await expect(page.getByText('E2E Unverified').filter({ visible: true }).first()).toBeVisible()
+    await shot(page, 'verification')
+    await page.goto('/admin?tab=banners')
+    await expect(page.getByRole('button', { name: 'New slide' })).toBeVisible()
+    await page.goto('/admin?tab=cards')
+    await expect(page.getByText('No card reports')).toBeVisible()
     await page.goto('/dev')
     await expect(page.getByRole('heading', { name: 'Developer Dashboard' })).toBeVisible()
     await expect(page.getByText('Database size')).toBeVisible()

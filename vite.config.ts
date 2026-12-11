@@ -35,7 +35,7 @@ export default defineConfig({
         ],
         screenshots: [
           { src: '/images/screenshots/mobile-home.png', sizes: '750x1624', type: 'image/png', form_factor: 'narrow', label: 'Home: news, quick actions and deadlines' },
-          { src: '/images/screenshots/mobile-social.png', sizes: '750x1624', type: 'image/png', form_factor: 'narrow', label: 'Social Hub' },
+          { src: '/images/screenshots/mobile-toolkit.png', sizes: '750x1624', type: 'image/png', form_factor: 'narrow', label: 'Toolkit: timetable, GPA and tasks' },
           { src: '/images/screenshots/desktop-home.png', sizes: '1366x768', type: 'image/png', form_factor: 'wide', label: 'CCTU SRC on desktop' },
         ],
       },

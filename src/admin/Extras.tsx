@@ -222,17 +222,19 @@ export function BannersManager() {
               <button className="btn-ghost !p-1" aria-label={`Move ${b.title} up`} disabled={i === 0} onClick={() => move(i, -1)}><Icon name="arrow_up" className="text-sm" /></button>
               <button className="btn-ghost !p-1" aria-label={`Move ${b.title} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)}><Icon name="arrow_down" className="text-sm" /></button>
             </div>
-            {b.image_url ? <img src={img(b.image_url, 160)} alt="" className="h-12 w-20 shrink-0 rounded-lg bg-primary-container object-cover" /> : <span className="grid h-12 w-20 shrink-0 place-items-center rounded-lg bg-primary-container text-white/50"><Icon name="slideshow" /></span>}
-            <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-2 truncate text-sm font-semibold text-primary">{b.title} {status(b)}</p>
+            {b.image_url ? <img src={img(b.image_url, 160)} alt="" onError={(e) => { const t = e.currentTarget; if (!t.dataset.fallback) { t.dataset.fallback = '1'; t.src = '/images/logo.png'; t.classList.replace('object-cover', 'object-contain') } }} className="h-12 w-20 shrink-0 rounded-lg bg-primary-container object-cover" /> : <span className="grid h-12 w-20 shrink-0 place-items-center rounded-lg bg-primary-container text-white/50"><Icon name="slideshow" /></span>}
+            <div className="min-w-0 flex-1 basis-40">
+              <p className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-primary"><span className="line-clamp-2">{b.title}</span> {status(b)}</p>
               <p className="truncate text-[11px] text-on-surface-variant">
                 {b.starts_at || b.ends_at ? `${b.starts_at ? formatDate(b.starts_at) : 'now'} → ${b.ends_at ? formatDate(b.ends_at) : 'no end'}` : 'Always'}
                 {b.link_url ? ` • links to ${b.link_url.startsWith('/') ? b.link_url : hostOf(b.link_url)}` : ''}
               </p>
             </div>
+            <div className="ml-auto flex items-center">
             <button className="btn-ghost !px-2" aria-label={b.active ? `Turn off ${b.title}` : `Turn on ${b.title}`} onClick={() => run(supabase.from('banners').update({ active: !b.active }).eq('id', b.id), b.active ? 'Slide turned off' : 'Slide turned on')}><Icon name="power" className={clsx('text-lg', b.active ? 'text-green-700' : 'text-outline')} /></button>
             <button className="btn-ghost !px-2" aria-label={`Edit ${b.title}`} onClick={() => setEditing({ ...b })}><Icon name="edit" className="text-lg" /></button>
             <button className="btn-ghost !px-2 text-error" aria-label={`Delete ${b.title}`} onClick={async () => { if (await confirm(`Delete the slide “${b.title}”?`)) void run(supabase.from('banners').delete().eq('id', b.id), 'Slide deleted') }}><Icon name="delete" className="text-lg" /></button>
+            </div>
           </div>
         ))}
       </div>
