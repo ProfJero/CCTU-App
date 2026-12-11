@@ -35,14 +35,14 @@ export default function VoicePage() {
       <div className="grid gap-5 lg:grid-cols-2">
         <form onSubmit={submit} className="card space-y-3 p-5">
           <h2 className="section-title"><Icon name="edit_note" /> New submission</h2>
-          <div><span className="label">Category</span>
-            <div className="flex flex-wrap gap-1.5">{FEEDBACK_CATEGORIES.map((c) => <button type="button" key={c} onClick={() => setF({ ...f, category: c })} className={clsx('chip', f.category === c && 'chip-active')}>{c}</button>)}</div>
+          <div role="group" aria-labelledby="voice-cat-label"><span id="voice-cat-label" className="label">Category</span>
+            <div className="flex flex-wrap gap-1.5">{FEEDBACK_CATEGORIES.map((c) => <button type="button" key={c} aria-pressed={f.category === c} onClick={() => setF({ ...f, category: c })} className={clsx('chip', f.category === c && 'chip-active')}>{c}</button>)}</div>
           </div>
           <div><label className="label" htmlFor="v-subj">Subject *</label><input id="v-subj" className="input" required minLength={3} maxLength={140} value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></div>
           <div><label className="label" htmlFor="v-msg">Details *</label><textarea id="v-msg" className="input h-32" required minLength={10} maxLength={3000} placeholder="What happened, where, and what would you like the SRC to do?" value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} /></div>
           <label className="flex cursor-pointer items-start gap-2 rounded-xl bg-surface-container-low p-3 text-sm">
             <input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={f.anonymous} onChange={(e) => setF({ ...f, anonymous: e.target.checked })} />
-            <span><b>Submit anonymously</b><br /><span className="text-xs text-on-surface-variant">SRC admins won’t see your name or student ID. You can still track the response here.</span></span>
+            <span><b>Submit anonymously</b><br /><span className="text-xs text-on-surface-variant">SRC admins won’t see your name or student ID in the app. Your submission stays linked to your account in the database so you can track replies here.</span></span>
           </label>
           <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Send to SRC'}</button>
         </form>

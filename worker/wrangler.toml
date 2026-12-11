@@ -13,6 +13,12 @@ ALLOWED_ORIGINS = "https://cctu.pages.dev,http://localhost:5173,http://localhost
 # Secrets (set with `wrangler secret put <NAME>` or in the Cloudflare dashboard):
 #   WORKER_DB_KEY          shared key whose SHA-256 is stored in private.config
 #   CLOUDINARY_CLOUD_NAME  CLOUDINARY_API_KEY  CLOUDINARY_API_SECRET
+#   VAPID_PUBLIC_KEY  VAPID_PRIVATE_KEY  (web push; generate with `npx web-push generate-vapid-keys`)
+#   VAPID_SUBJECT          optional, e.g. mailto:src@cctu.edu.gh (defaults to https://cctu.pages.dev)
+
+# Delivers queued personal push notifications (replies, likes, reminders) every 2 minutes.
+[triggers]
+crons = ["*/2 * * * *"]
 
 [[ratelimits]]
 name = "LOGIN_RL"

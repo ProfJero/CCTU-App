@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { ImagePicker } from '../components/ImagePicker'
 import { InstallSheetItem } from '../components/InstallPrompt'
@@ -19,12 +19,6 @@ export default function ProfilePage() {
   const { profile, refreshProfile, signOut, isAdmin, isSuperAdmin } = useAuth()
   const toast = useToast()
   const [edit, setEdit] = useState(false)
-  const { hash } = useLocation()
-  useEffect(() => {
-    if (!hash) return
-    const t = setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' }), 150)
-    return () => clearTimeout(t)
-  }, [hash])
   if (!profile) return null
 
   async function setAvatar(url: string | null) {

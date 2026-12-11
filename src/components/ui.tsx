@@ -185,7 +185,7 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
     <label className="relative block">
       <span className="sr-only">{placeholder}</span>
       <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-lg text-outline" />
-      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="input !rounded-2xl !bg-white pl-10" maxLength={80} />
+      <input type="search" aria-label={placeholder} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="input !rounded-2xl !bg-white pl-10" maxLength={80} />
     </label>
   )
 }

@@ -12,6 +12,8 @@
   /* SVG icons sized by font-size, matching the old 24px icon box */
   .icon { display: inline-flex; align-items: center; justify-content: center; width: 1em; height: 1em; font-size: 1.5rem; line-height: 1; flex-shrink: 0; vertical-align: middle; }
   .icon > svg { height: .8em; width: auto; max-width: 1em; }
+  /* the only part of Font Awesome's stylesheet we use */
+  .svg-inline--fa { display: inline-block; overflow: visible; box-sizing: content-box; }
   .card { @apply bg-white rounded-2xl border border-surface-container shadow-sm; }
   .compact-card { background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border: 1px solid rgba(0,51,102,.08); border-radius: 20px; }
   .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-xl font-bold text-sm px-4 py-2.5 transition active:scale-[.97] disabled:opacity-50 disabled:pointer-events-none; }

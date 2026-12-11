@@ -70,7 +70,7 @@ const DOC_CATS = [
   { value: 'policies', label: 'Policies' }, { value: 'minutes', label: 'Minutes' }, { value: 'reports', label: 'Reports' },
 ]
 export function DocumentsPage() {
-  const docs = useTable<DocumentItem>('documents', { order: 'doc_date', ascending: false, staleMinutes: 30 })
+  const docs = useTable<DocumentItem>('documents', { order: 'doc_date', ascending: false, staleMinutes: 30, filter: (x) => x.eq('published', true) })
   const [cat, setCat] = useState('all')
   const [search, setSearch] = useState('')
   const list = useMemo(() => (docs.data ?? []).filter((d) => (cat === 'all' || d.category === cat) && `${d.title} ${d.description}`.toLowerCase().includes(search.trim().toLowerCase())), [docs.data, cat, search])

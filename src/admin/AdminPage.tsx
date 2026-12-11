@@ -4,18 +4,23 @@ import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Badge, ChipRow, EmptyState, ErrorState, Icon, PageHeader, SearchBox, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
+import { api } from '../lib/api'
 import { friendlyError, supabase, unwrap } from '../lib/supabase'
 import type { Booking, Feedback, Role } from '../lib/types'
 import { formatDate, timeAgo } from '../lib/utils'
 import { FEEDBACK_TONE } from '../pages/Voice'
 import { COLLECTIONS } from './config'
 import { CrudManager } from './CrudManager'
+import { BannersManager, CardReports, VerificationQueue } from './Extras'
 
 const OPS = [
   { key: 'overview', label: 'Overview', icon: 'space_dashboard' },
+  { key: 'verification', label: 'Verification', icon: 'verified_user' },
   { key: 'feedback', label: 'SRC Voice inbox', icon: 'inbox' },
   { key: 'bookings', label: 'Hostel requests', icon: 'bed' },
   { key: 'reports', label: 'Moderation', icon: 'flag' },
+  { key: 'cards', label: 'Card reports', icon: 'qr_code' },
+  { key: 'banners', label: 'Home slides', icon: 'slideshow' },
   { key: 'users', label: 'Users & roles', icon: 'manage_accounts' },
   { key: 'broadcast', label: 'Broadcast', icon: 'campaign' },
   { key: 'audit', label: 'Audit log', icon: 'history' },
@@ -40,6 +45,9 @@ export default function AdminPage() {
         <section className="min-w-0">
           <h2 className="mb-4 flex items-center gap-2 text-lg font-extrabold text-primary"><Icon name={current.icon} /> {current.label}</h2>
           {collection ? <CrudManager key={collection.table} c={collection} />
+            : tab === 'verification' ? <VerificationQueue />
+            : tab === 'cards' ? <CardReports />
+            : tab === 'banners' ? <BannersManager />
             : tab === 'feedback' ? <FeedbackInbox />
             : tab === 'bookings' ? <BookingRequests />
             : tab === 'reports' ? <Reports />
@@ -67,6 +75,8 @@ function Overview({ go }: { go: (k: string) => void }) {
   const q = useQuery({ queryKey: ['admin', 'overview'], staleTime: 60_000, queryFn: async () => unwrap(await supabase.rpc('admin_overview')) as Record<string, number> })
   const tiles = [
     { k: 'students', label: 'Registered students', icon: 'school', to: 'users' },
+    { k: 'pending_verification', label: 'Waiting for verification', icon: 'verified_user', to: 'verification', alert: true },
+    { k: 'id_disputes', label: 'Student ID disputes', icon: 'badge', to: 'verification', alert: true },
     { k: 'new_this_week', label: 'New this week', icon: 'person_add', to: 'users' },
     { k: 'open_feedback', label: 'Open SRC Voice issues', icon: 'inbox', to: 'feedback', alert: true },
     { k: 'pending_bookings', label: 'Pending hostel requests', icon: 'bed', to: 'bookings', alert: true },
@@ -351,6 +361,8 @@ function Broadcast() {
   const toast = useToast()
   const [f, setF] = useState({ title: '', body: '', link: '', icon: 'campaign' })
   const [busy, setBusy] = useState(false)
+  const [push, setPush] = useState(false)
+  const [progress, setProgress] = useState<{ sent: number; failed: number; done: boolean } | null>(null)
   const recent = useQuery({
     queryKey: ['admin', 'broadcasts'],
     staleTime: 60_000,
@@ -362,9 +374,28 @@ function Broadcast() {
     setBusy(true)
     // One row with user_id = null reaches every student (no per-user fan-out = tiny DB footprint).
     const { error } = await supabase.from('notifications').insert({ title: f.title, body: f.body, link: f.link || null, icon: f.icon, user_id: null })
+    if (error) { setBusy(false); return toast(friendlyError(error), true) }
+    if (push) {
+      // The Worker sends one small page per call (free-plan limits); keep calling until done.
+      try {
+        let total = { sent: 0, failed: 0, done: false }
+        setProgress(total)
+        let broadcast: number | undefined
+        let after: string | null = null
+        for (let guard = 0; guard < 500; guard++) {
+          const r = await api.pushBroadcast({ title: f.title, body: f.body, link: f.link || null, broadcast, after })
+          broadcast = r.broadcast
+          after = r.next
+          total = { sent: total.sent + r.sent, failed: total.failed + r.failed, done: r.done }
+          setProgress(total)
+          if (r.done) break
+        }
+        toast(`In-app notice posted. Push sent to ${total.sent} device${total.sent === 1 ? '' : 's'}.`)
+      } catch (err) {
+        toast(`In-app notice posted, but push failed: ${friendlyError(err)}`, true)
+      }
+    } else toast('Broadcast sent to all students')
     setBusy(false)
-    if (error) return toast(friendlyError(error), true)
-    toast('Broadcast sent to all students')
     setF({ title: '', body: '', link: '', icon: 'campaign' })
     void qc.invalidateQueries({ queryKey: ['admin', 'broadcasts'] })
   }
@@ -382,7 +413,21 @@ function Broadcast() {
           <div><label className="label" htmlFor="bc-link">Link (optional)</label><input id="bc-link" className="input" placeholder="/events" maxLength={200} value={f.link} onChange={(e) => setF({ ...f, link: e.target.value })} /></div>
           <div><label className="label" htmlFor="bc-icon">Icon</label><select id="bc-icon" className="input" value={f.icon} onChange={(e) => setF({ ...f, icon: e.target.value })}>{['campaign', 'warning', 'event', 'school', 'celebration', 'info', 'how_to_vote'].map((i) => <option key={i}>{i}</option>)}</select></div>
         </div>
-        <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Send to everyone'}</button>
+        <label htmlFor="bc-push" className="flex items-start gap-2 rounded-xl bg-surface-container-low p-3 text-sm">
+          <input id="bc-push" type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={push} onChange={(e) => setPush(e.target.checked)} />
+          <span><b>Also send as a push notification</b><br /><span className="text-xs text-on-surface-variant">Goes to students who turned on “SRC announcements”. Limited to 5 per hour, and recorded in the audit log.</span></span>
+        </label>
+        {push && (
+          <div aria-label="Push preview" className="rounded-2xl bg-[#1f1f1f] p-3 text-white shadow-inner">
+            <p className="mb-1 text-[10px] uppercase tracking-wider text-white/50">Preview</p>
+            <div className="flex gap-3 rounded-xl bg-white/10 p-3">
+              <img src="/images/icon-192.png" alt="" className="h-9 w-9 rounded-lg" />
+              <div className="min-w-0"><p className="truncate text-sm font-semibold">{f.title || 'Title'}</p><p className="line-clamp-2 text-xs text-white/75">{f.body || 'Your message'}</p><p className="mt-0.5 text-[10px] text-white/40">CCTU SRC • cctu.pages.dev{f.link || ''}</p></div>
+            </div>
+          </div>
+        )}
+        {progress && <p className="text-xs text-on-surface-variant" role="status">{progress.done ? 'Finished' : 'Sending…'} {progress.sent} delivered{progress.failed ? `, ${progress.failed} failed` : ''}</p>}
+        <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : push ? 'Send to everyone + push' : 'Send to everyone'}</button>
         <p className="text-[11px] text-outline">Publishing a news article also notifies everyone automatically.</p>
       </form>
       <div>

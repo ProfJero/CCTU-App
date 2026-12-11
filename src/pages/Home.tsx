@@ -1,8 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
+import { prefetchSocial } from '../components/AppShell'
+import { Slideshow } from '../components/Slideshow'
 import { Avatar, Badge, EmptyState, ErrorState, Icon, Skeleton } from '../components/ui'
 import { useSettings } from '../lib/hooks'
 import { img } from '../lib/media'
@@ -99,16 +101,18 @@ function NewsCarousel() {
 
 function QuickActions() {
   const settings = useSettings()
+  const qc = useQueryClient()
   const portal = safeUrl(settings.data?.student_portal_url) ?? 'https://sip.cctu.edu.gh/'
   const actions = [
-    { to: '/community?tab=social', icon: 'forum', title: 'Social Hub', sub: 'Community Feed' },
+    { to: '/community/social', icon: 'forum', title: 'Social Hub', sub: 'Community feed' },
+    { to: '/community/marketplace', icon: 'storefront', title: 'Marketplace', sub: 'Buy & sell' },
     { to: '/toolkit', icon: 'terminal', title: 'Toolkit', sub: 'GPA & Schedule' },
     { to: '/hostels', icon: 'home_work', title: 'Hostels', sub: 'Booking & Info' },
     { to: '/documents', icon: 'description', title: 'SRC Docs', sub: 'Policies & Forms' },
     { to: '/events', icon: 'event', title: 'Events', sub: 'RSVP & Calendar' },
     { to: '/voice', icon: 'support_agent', title: 'SRC Voice', sub: 'Raise a concern' },
+    { to: '/community/lost-found', icon: 'search', title: 'Lost & Found', sub: 'Report items' },
     { to: '/toolkit/gpa', icon: 'calculate', title: 'GPA Calc', sub: 'Plan your CGPA' },
-    { to: '/community?tab=lostfound', icon: 'search', title: 'Lost & Found', sub: 'Report items' },
   ]
   return (
     <section className="mb-7">
@@ -127,7 +131,7 @@ function QuickActions() {
           <Icon name="arrow_outward" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-5xl text-white/20 transition group-hover:scale-110" />
         </a>
         {actions.map((a) => (
-          <Link key={a.to} to={a.to} className="block rounded-2xl border border-outline-variant/70 bg-surface-container-low p-3 text-center transition hover:border-primary/30 hover:bg-surface-container">
+          <Link key={a.to} to={a.to} onPointerEnter={a.to === '/community/social' ? () => prefetchSocial(qc) : undefined} onTouchStart={a.to === '/community/social' ? () => prefetchSocial(qc) : undefined} className="press block rounded-2xl border border-outline-variant/70 bg-surface-container-low p-3 text-center transition hover:border-primary/30 hover:bg-surface-container">
             <div className="mx-auto mb-1 grid h-10 w-10 place-items-center rounded-xl bg-white">
               <Icon name={a.icon} fill className="text-primary" />
             </div>
@@ -150,7 +154,7 @@ function StayOnTrack() {
   const events = useQuery({
     queryKey: ['events', 'upcoming'],
     staleTime: 10 * 60_000,
-    queryFn: async () => unwrap(await supabase.from('events').select('*').gte('starts_on', isoDay()).order('starts_on').limit(3)) as EventItem[],
+    queryFn: async () => unwrap(await supabase.from('events').select('*').eq('published', true).gte('starts_on', isoDay()).order('starts_on').limit(3)) as EventItem[],
   })
   const openTasks = (tasks.data ?? []).filter((t) => !t.completed).slice(0, 3)
   const rows = [
@@ -186,28 +190,12 @@ function StayOnTrack() {
 }
 
 export default function HomePage() {
-  const { profile } = useAuth()
-  const settings = useSettings()
-  const banner = settings.data?.banner
+  const { profile, isVerified } = useAuth()
   const navigate = useNavigate()
   useEffect(() => { track('page_home') }, [])
   return (
     <>
-      {banner?.enabled && (
-        <section className="relative mb-6 flex flex-col items-start gap-4 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-primary-container via-primary to-[#001b3c] p-5 shadow-xl sm:flex-row sm:items-center">
-          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 p-2 backdrop-blur-sm">
-            <img src="/images/logo.png" alt="" className="h-full w-full object-contain" />
-          </div>
-          <div className="flex-1">
-            <h2 className="mb-1 text-lg font-bold leading-tight text-white md:text-xl">{banner.title}</h2>
-            <div className="flex items-center gap-2">
-              <span className="h-px w-6 bg-secondary-container/60" />
-              <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-secondary-fixed-dim md:text-xs">{banner.subtitle}</p>
-            </div>
-          </div>
-          <Icon name="celebration" className="pointer-events-none absolute -bottom-5 -right-5 hidden text-[100px] text-white/10 sm:block" />
-        </section>
-      )}
+      <Slideshow />
 
       <section className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -236,9 +224,9 @@ export default function HomePage() {
       <QuickActions />
       <StayOnTrack />
 
-      <button aria-label="Create a post" onClick={() => navigate('/community?tab=social&compose=1')} className="fixed bottom-20 right-5 z-40 grid h-12 w-12 place-items-center rounded-2xl bg-secondary-container text-primary shadow-lg transition hover:shadow-xl active:scale-95 lg:bottom-8 lg:h-14 lg:w-14">
+      {isVerified && <button aria-label="Create a post" onClick={() => navigate('/community/social?compose=1')} className="no-print fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-4 z-40 grid h-12 w-12 place-items-center rounded-2xl bg-secondary-container text-primary shadow-lg transition hover:shadow-xl active:scale-95 lg:bottom-8 lg:h-14 lg:w-14">
         <Icon name="add" className="text-2xl font-bold lg:text-3xl" />
-      </button>
+      </button>}
     </>
   )
 }

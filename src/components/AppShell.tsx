@@ -358,8 +358,21 @@ export function AppShell() {
   const { profile } = useAuth()
   const settings = useSettings()
   const [more, setMore] = useState(false)
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   useEffect(() => setMore(false), [pathname])
+  // #section links (e.g. /toolkit#tasks, /profile#verification): scroll once the lazy page has rendered
+  useEffect(() => {
+    if (!hash) return
+    let tries = 0
+    const t = setInterval(() => {
+      const el = document.getElementById(decodeURIComponent(hash.slice(1)))
+      if (el || ++tries > 20) {
+        clearInterval(t)
+        el?.scrollIntoView({ block: 'start' })
+      }
+    }, 100)
+    return () => clearInterval(t)
+  }, [pathname, hash])
 
   const maintenance = settings.data?.maintenance
   return (

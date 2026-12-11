@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { config as faConfig } from '@fortawesome/fontawesome-svg-core'
-import '@fortawesome/fontawesome-svg-core/styles.css'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import App from './App'
@@ -11,7 +10,7 @@ import { installGlobalErrorHandlers } from './lib/track'
 import './lib/pwa'
 import './index.css'
 
-// Icon CSS ships in the bundle above: no <style> injection at runtime.
+// Icon sizing lives in index.css (.icon / .svg-inline--fa): no runtime <style> injection, no 33 KB FA stylesheet.
 faConfig.autoAddCss = false
 installGlobalErrorHandlers()
 registerSW({ immediate: true })

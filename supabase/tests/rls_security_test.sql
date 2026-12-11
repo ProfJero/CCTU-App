@@ -12,11 +12,14 @@ grant all on results to authenticated, anon;
 -- test users
 insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, created_at, updated_at)
 values
- ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'alice.rls@test.local', '{"full_name":"Alice","student_id":"TST0001"}', now(), now()),
- ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'bob.rls@test.local',   '{"full_name":"Bob","student_id":"TST0002"}', now(), now()),
- ('00000000-0000-0000-0000-0000000000c3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'admin.rls@test.local', '{"full_name":"Admin","student_id":"TST0003"}', now(), now());
+ ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'alice.rls@test.local', '{"full_name":"Alice","student_id":"0999000001"}', now(), now()),
+ ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'bob.rls@test.local',   '{"full_name":"Bob","student_id":"0999000002"}', now(), now()),
+ ('00000000-0000-0000-0000-0000000000c3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'admin.rls@test.local', '{"full_name":"Admin","student_id":"0999000003"}', now(), now());
 update public.profiles set role = 'admin', phone = '0240000000' where id = '00000000-0000-0000-0000-0000000000c3';
 update public.profiles set phone = '0241111111' where id = '00000000-0000-0000-0000-0000000000a1';
+-- test accounts use non-institutional emails, so verify the two students by hand (posting needs it)
+update public.profiles set verification_status = 'verified', verified_at = now()
+ where id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2');
 
 insert into results values ('profile auto-created by trigger',
   (select count(*) = 3 from public.profiles where email like '%.rls@test.local'), null);
@@ -210,7 +213,7 @@ do $$ begin
   insert into results values ('anon cannot read profiles', false, null);
 exception when others then insert into results values ('anon cannot read profiles', true, sqlerrm); end $$;
 do $$ begin
-  perform public.worker_login_email('TST0001', 'wrong-key');
+  perform public.worker_login_email('0999000001', 'wrong-key');
   insert into results values ('student-id lookup needs worker key', false, null);
 exception when others then insert into results values ('student-id lookup needs worker key', true, sqlerrm); end $$;
 insert into results select 'anon reads only public settings', bool_and(is_public), count(*)::text from public.app_settings;

@@ -46,7 +46,7 @@ export const COLLECTIONS: Collection[] = [
   },
   {
     table: 'events', label: 'Events', icon: 'event', order: 'starts_on', ascending: false, image: 'image_url', invalidate: ['events'],
-    title: (r) => r.title, subtitle: (r) => `${r.starts_on} • ${r.type}${r.rsvp_enabled ? ` • ${r.rsvp_count} RSVPs` : ''}`,
+    title: (r) => r.title, subtitle: (r) => `${r.starts_on} • ${r.type}${r.rsvp_enabled ? ` • ${r.rsvp_count} RSVPs` : ''}${r.published === false ? ' • unpublished' : ''}`,
     fields: [
       { name: 'title', label: 'Title', type: 'text', required: true, wide: true },
       { name: 'type', label: 'Type', type: 'select', options: opts(['semester', 'registration', 'examination', 'holiday', 'src', 'social', 'sports', 'academic']), default: 'src' },
@@ -58,6 +58,7 @@ export const COLLECTIONS: Collection[] = [
       { name: 'image_url', label: 'Image', type: 'image', folder: 'events' },
       { name: 'description', label: 'Description', type: 'textarea', wide: true },
       { name: 'rsvp_enabled', label: 'Allow RSVPs', type: 'bool', default: false },
+      { name: 'published', label: 'Published (visible to students)', type: 'bool', default: true },
     ],
   },
   {
@@ -79,7 +80,7 @@ export const COLLECTIONS: Collection[] = [
   },
   {
     table: 'hostels', label: 'Hostels', icon: 'home_work', order: 'name', image: 'image_url', invalidate: ['hostels'],
-    title: (r) => r.name, subtitle: (r) => `${r.gender} • GH₵${r.price_min} • ${r.availability}${r.featured ? ' • featured' : ''}`,
+    title: (r) => r.name, subtitle: (r) => `${r.gender} • GH₵${r.price_min} • ${r.availability}${r.featured ? ' • featured' : ''}${r.published === false ? ' • unpublished' : ''}`,
     fields: [
       { name: 'name', label: 'Name', type: 'text', required: true },
       { name: 'gender', label: 'Gender', type: 'select', options: opts(['mixed', 'male', 'female']), default: 'mixed' },
@@ -87,26 +88,28 @@ export const COLLECTIONS: Collection[] = [
       { name: 'price_max', label: 'Price to (GH₵/yr)', type: 'number' },
       { name: 'location', label: 'Location', type: 'text' }, { name: 'distance', label: 'Distance (e.g. 5 min walk)', type: 'text' },
       { name: 'availability', label: 'Availability', type: 'select', options: opts(['available', 'filling_fast', 'fully_booked']), default: 'available' },
-      { name: 'highlight', label: 'Highlight', type: 'text' }, { name: 'highlight_icon', label: 'Highlight icon (Material Symbol)', type: 'text' },
+      { name: 'highlight', label: 'Highlight', type: 'text' }, { name: 'highlight_icon', label: 'Highlight icon name (e.g. star, wifi, bolt)', type: 'text' },
       { name: 'amenities', label: 'Amenities (comma separated)', type: 'tags', wide: true },
       { name: 'image_url', label: 'Image', type: 'image', folder: 'hostels' },
       { name: 'contact_phone', label: 'Contact phone', type: 'text' }, { name: 'contact_whatsapp', label: 'WhatsApp', type: 'text' },
       { name: 'description', label: 'Description', type: 'textarea', wide: true },
       { name: 'near_campus', label: 'Near campus', type: 'bool', default: false },
       { name: 'featured', label: 'Featured', type: 'bool', default: false },
+      { name: 'published', label: 'Published (visible to students)', type: 'bool', default: true },
     ],
   },
   {
     table: 'documents', label: 'SRC Documents', icon: 'description', order: 'doc_date', ascending: false, invalidate: ['documents'],
-    title: (r) => r.title, subtitle: (r) => `${r.category} • ${r.file_url ? r.file_type : 'no file yet'}`,
+    title: (r) => r.title, subtitle: (r) => `${r.category} • ${r.file_url ? r.file_type : 'no file yet'}${r.published === false ? ' • unpublished' : ''}`,
     fields: [
       { name: 'title', label: 'Title', type: 'text', required: true, wide: true },
       { name: 'category', label: 'Category', type: 'select', options: opts(['constitution', 'forms', 'policies', 'minutes', 'reports']), required: true, default: 'forms' },
-      { name: 'icon', label: 'Icon (Material Symbol)', type: 'text', default: 'description' },
+      { name: 'icon', label: 'Icon name (e.g. description, gavel)', type: 'text', default: 'description' },
       { name: 'doc_date', label: 'Date', type: 'date' },
       { name: 'file_url', label: 'File (PDF/DOC, max 10 MB)', type: 'file', folder: 'documents', wide: true },
       { name: 'file_type', label: 'File type', type: 'text', default: 'pdf' }, { name: 'file_size', label: 'File size label', type: 'text' },
       { name: 'description', label: 'Description', type: 'textarea', wide: true },
+      { name: 'published', label: 'Published (visible to students)', type: 'bool', default: true },
     ],
   },
   {

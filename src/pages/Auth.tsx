@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Icon, Spinner, useToast } from '../components/ui'
 import { supabase, friendlyError } from '../lib/supabase'
-import { LEVELS, SCHOOLS } from '../lib/utils'
+import { LEVELS, normalizeStudentId, SCHOOLS, STUDENT_ID_HINT, STUDENT_ID_PLACEHOLDER, STUDENT_ID_RE } from '../lib/utils'
 
 const STEPS = ['Sync records', 'Verify gateway', 'Load modules', 'Almost ready']
 
@@ -52,11 +52,12 @@ function AuthLayout({ title, subtitle, children, footer }: { title: string; subt
   )
 }
 
-function Field({ label, icon, children, right }: { label: string; icon: string; children: ReactNode; right?: ReactNode }) {
+/** Label + icon wrapper. `htmlFor` must match the input's id so the label is announced and clickable. */
+function Field({ label, icon, htmlFor, children, right }: { label: string; icon: string; htmlFor: string; children: ReactNode; right?: ReactNode }) {
   return (
     <div>
       <div className="flex items-center justify-between">
-        <span className="label">{label}</span>
+        <label htmlFor={htmlFor} className="label">{label}</label>
         {right}
       </div>
       <div className="relative">
@@ -71,7 +72,7 @@ function PasswordInput({ id, value, onChange, autoComplete, placeholder = '•�
   const [show, setShow] = useState(false)
   return (
     <>
-      <input id={id} aria-label="Password" type={show ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} className="input pl-9 pr-10" placeholder={placeholder} autoComplete={autoComplete} required minLength={8} maxLength={128} />
+      <input id={id} type={show ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} className="input pl-9 pr-10" placeholder={placeholder} autoComplete={autoComplete} required minLength={8} maxLength={128} />
       <button type="button" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(!show)} className="absolute right-2 top-1/2 -translate-y-1/2 text-outline">
         <Icon name={show ? 'visibility_off' : 'visibility'} className="text-base" />
       </button>
@@ -119,7 +120,11 @@ export function LoginPage() {
     setBusy(true)
     try {
       if (id.includes('@')) await signInWithEmail(id, pw)
-      else await signInWithStudentId(id, pw)
+      else {
+        const sid = normalizeStudentId(id)
+        if (!STUDENT_ID_RE.test(sid)) throw new Error(`${STUDENT_ID_HINT}, or your email address.`)
+        await signInWithStudentId(sid, pw)
+      }
       toast('Welcome back!')
       navigate(from, { replace: true })
     } catch (err) {
@@ -132,10 +137,10 @@ export function LoginPage() {
   return (
     <AuthLayout title="Welcome Back" subtitle="CCTU Student Portal" footer={<>New student? <Link to="/register" className="font-extrabold text-primary hover:underline">Register</Link></>}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label="Student ID or Email" icon="badge">
-          <input aria-label="Student ID or Email" value={id} onChange={(e) => setId(e.target.value)} className="input pl-9" placeholder="e.g. 0521XXXX" autoComplete="username" required maxLength={254} />
+        <Field label="Student ID or Email" icon="badge" htmlFor="login-id">
+          <input id="login-id" value={id} onChange={(e) => setId(e.target.value)} className="input pl-9" placeholder={`${STUDENT_ID_PLACEHOLDER} or email`} autoComplete="username" required maxLength={254} />
         </Field>
-        <Field label="Password" icon="lock" right={<Link to="/forgot-password" className="text-[10px] font-semibold text-secondary">Forgot?</Link>}>
+        <Field label="Password" icon="lock" htmlFor="login-password" right={<Link to="/forgot-password" className="text-[10px] font-semibold text-secondary">Forgot?</Link>}>
           <PasswordInput id="login-password" value={pw} onChange={setPw} autoComplete="current-password" />
         </Field>
         <button type="submit" disabled={busy} className="btn-gold w-full !font-extrabold">
@@ -160,8 +165,8 @@ export function RegisterPage() {
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    const sid = f.sid.trim().toUpperCase()
-    if (!/^[A-Z0-9/-]{4,20}$/.test(sid)) return toast('Student ID should be 4–20 letters/numbers.', true)
+    const sid = normalizeStudentId(f.sid)
+    if (!STUDENT_ID_RE.test(sid)) return toast(`${STUDENT_ID_HINT}.`, true)
     if (f.pw.length < 8 || !/[A-Za-z]/.test(f.pw) || !/\d/.test(f.pw)) return toast('Password: at least 8 characters with letters and numbers.', true)
     if (f.pw !== f.pw2) return toast('Passwords do not match', true)
     if (!f.terms) return toast('Please accept the community guidelines.', true)
@@ -198,24 +203,25 @@ export function RegisterPage() {
   return (
     <AuthLayout title="Create Account" subtitle="Join the CCTU community" footer={<>Already have an account? <Link to="/login" className="font-extrabold text-primary hover:underline">Login</Link></>}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label="Full Name" icon="person">
-          <input aria-label="Full Name" value={f.name} onChange={(e) => set('name')(e.target.value)} className="input pl-9" placeholder="John Doe" required minLength={2} maxLength={120} autoComplete="name" />
+        <Field label="Full Name" icon="person" htmlFor="reg-name">
+          <input id="reg-name" value={f.name} onChange={(e) => set('name')(e.target.value)} className="input pl-9" placeholder="John Doe" required minLength={2} maxLength={120} autoComplete="name" />
         </Field>
-        <Field label="Student ID" icon="badge">
-          <input aria-label="Student ID" value={f.sid} onChange={(e) => set('sid')(e.target.value)} className="input pl-9 uppercase" placeholder="0321XXXX" required maxLength={20} />
+        <Field label="Student ID" icon="badge" htmlFor="reg-sid">
+          <input id="reg-sid" inputMode="numeric" pattern="[0-9]{8,12}" title={STUDENT_ID_HINT} aria-describedby="reg-sid-hint" value={f.sid} onChange={(e) => set('sid')(e.target.value)} className="input pl-9" placeholder={STUDENT_ID_PLACEHOLDER} required maxLength={14} />
         </Field>
-        <Field label="Institutional Email" icon="alternate_email">
-          <input aria-label="Institutional Email" type="email" value={f.email} onChange={(e) => set('email')(e.target.value)} className="input pl-9" placeholder="username@cctu.edu.gh" required maxLength={254} autoComplete="email" />
+        <p id="reg-sid-hint" className="-mt-2 text-[10px] text-outline">{STUDENT_ID_HINT}. Sign up with your @cctu.edu.gh email to be verified instantly.</p>
+        <Field label="Email" icon="alternate_email" htmlFor="reg-email">
+          <input id="reg-email" type="email" value={f.email} onChange={(e) => set('email')(e.target.value)} className="input pl-9" placeholder="username@cctu.edu.gh" required maxLength={254} autoComplete="email" />
         </Field>
-        <Field label="Password" icon="lock">
+        <Field label="Password" icon="lock" htmlFor="reg-password">
           <PasswordInput id="reg-password" value={f.pw} onChange={set('pw')} autoComplete="new-password" placeholder="8+ characters, letters & numbers" />
         </Field>
-        <Field label="Confirm Password" icon="lock_clock">
-          <input aria-label="Confirm Password" type="password" value={f.pw2} onChange={(e) => set('pw2')(e.target.value)} className="input pl-9" required autoComplete="new-password" />
+        <Field label="Confirm Password" icon="lock_clock" htmlFor="reg-password2">
+          <input id="reg-password2" type="password" value={f.pw2} onChange={(e) => set('pw2')(e.target.value)} className="input pl-9" required autoComplete="new-password" />
         </Field>
-        <label className="flex items-start gap-2 text-[11px] text-on-surface-variant">
-          <input type="checkbox" checked={f.terms} onChange={(e) => set('terms')(e.target.checked)} className="mt-0.5 accent-primary-container" />
-          <span>I agree to the <Link to="/guidelines" className="font-bold text-primary">community guidelines</Link> and privacy notice.</span>
+        <label htmlFor="reg-terms" className="flex items-start gap-2 text-[11px] text-on-surface-variant">
+          <input id="reg-terms" type="checkbox" checked={f.terms} onChange={(e) => set('terms')(e.target.checked)} className="mt-0.5 accent-primary-container" />
+          <span>I agree to the <Link to="/guidelines" className="font-bold text-primary underline">community guidelines</Link> and the <Link to="/guidelines#privacy" className="font-bold text-primary underline">privacy notice</Link>.</span>
         </label>
         <button type="submit" disabled={busy} className="btn-gold w-full !font-extrabold">
           {busy ? <Spinner className="h-4 w-4" /> : <>Register <Icon name="arrow_forward" className="text-base" /></>}
@@ -249,8 +255,8 @@ export function ForgotPasswordPage() {
             setDone(true)
           }}
         >
-          <Field label="Email address" icon="alternate_email">
-            <input aria-label="Email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input pl-9" required autoComplete="email" />
+          <Field label="Email address" icon="alternate_email" htmlFor="forgot-email">
+            <input id="forgot-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input pl-9" required autoComplete="email" />
           </Field>
           <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Send reset link'}</button>
         </form>
@@ -283,7 +289,7 @@ export function ResetPasswordPage() {
             navigate('/home', { replace: true })
           }}
         >
-          <Field label="New password" icon="lock">
+          <Field label="New password" icon="lock" htmlFor="new-password">
             <PasswordInput id="new-password" value={pw} onChange={setPw} autoComplete="new-password" />
           </Field>
           <button className="btn-gold w-full" disabled={busy}>Update password</button>
@@ -307,46 +313,48 @@ export function OnboardingPage() {
         className="space-y-3"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!profile?.student_id && !/^[A-Za-z0-9/-]{4,20}$/.test(f.sid.trim())) return toast('Enter a valid Student ID', true)
+          const sid = normalizeStudentId(f.sid)
+          if (!profile?.student_id && !STUDENT_ID_RE.test(sid)) return toast(`${STUDENT_ID_HINT}.`, true)
           setBusy(true)
-          const { error } = await supabase.rpc('complete_profile', { p_student_id: f.sid, p_full_name: f.name, p_school: f.school || null, p_department: f.dept || null, p_level: f.level || null })
+          const { data, error } = await supabase.rpc('complete_profile', { p_student_id: profile?.student_id ?? sid, p_full_name: f.name, p_school: f.school || null, p_department: f.dept || null, p_level: f.level || null })
           setBusy(false)
           if (error) return toast(friendlyError(error), true)
           await refreshProfile()
+          if (data === 'disputed') toast('That student ID is already linked to another account. You can use the app while the SRC sorts it out; see Profile → Get verified.', true)
           navigate('/home', { replace: true })
         }}
       >
-        <Field label="Full Name" icon="person">
-          <input aria-label="Full Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className="input pl-9" required maxLength={120} />
+        <Field label="Full Name" icon="person" htmlFor="ob-name">
+          <input id="ob-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className="input pl-9" required maxLength={120} />
         </Field>
-        <Field label="Student ID" icon="badge">
-          <input aria-label="Student ID" value={f.sid} disabled={!!profile?.student_id} onChange={(e) => setF({ ...f, sid: e.target.value })} className="input pl-9 uppercase disabled:opacity-60" required maxLength={20} />
+        <Field label="Student ID" icon="badge" htmlFor="ob-sid">
+          <input id="ob-sid" inputMode="numeric" pattern="[0-9]{8,12}" title={STUDENT_ID_HINT} placeholder={STUDENT_ID_PLACEHOLDER} value={f.sid} disabled={!!profile?.student_id} onChange={(e) => setF({ ...f, sid: e.target.value })} className="input pl-9 disabled:opacity-60" required maxLength={14} />
         </Field>
         <div>
-          <span className="label">School</span>
-          <select aria-label="School" className="input" value={f.school} onChange={(e) => setF({ ...f, school: e.target.value, dept: '' })}>
+          <label htmlFor="ob-school" className="label">School</label>
+          <select id="ob-school" className="input" value={f.school} onChange={(e) => setF({ ...f, school: e.target.value, dept: '' })}>
             <option value="">Select school</option>
             {SCHOOLS.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
           </select>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <span className="label">Department</span>
-            <select aria-label="Department" className="input" value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })} disabled={!f.school}>
+            <label htmlFor="ob-dept" className="label">Department</label>
+            <select id="ob-dept" className="input" value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })} disabled={!f.school}>
               <option value="">Select</option>
               {depts.map((d) => <option key={d}>{d}</option>)}
             </select>
           </div>
           <div>
-            <span className="label">Level</span>
-            <select aria-label="Level" className="input" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}>
+            <label htmlFor="ob-level" className="label">Level</label>
+            <select id="ob-level" className="input" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}>
               <option value="">Select</option>
               {LEVELS.map((l) => <option key={l} value={l}>Level {l}</option>)}
             </select>
           </div>
         </div>
         <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Continue'}</button>
-        <button type="button" className="btn-ghost w-full text-xs" onClick={() => navigate('/home')} disabled={!profile?.student_id}>Skip for now</button>
+        <button type="button" className="btn-ghost w-full text-xs" onClick={() => navigate('/home')} disabled={!profile?.student_id && !profile?.pending_student_id}>Skip for now</button>
       </form>
     </AuthLayout>
   )

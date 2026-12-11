@@ -29,7 +29,7 @@ export default function HostelsPage() {
   const q = useQuery({
     queryKey: ['hostels'],
     staleTime: 15 * 60_000,
-    queryFn: async () => unwrap(await supabase.from('hostels').select('*').order('featured', { ascending: false }).order('price_min')) as Hostel[],
+    queryFn: async () => unwrap(await supabase.from('hostels').select('*').eq('published', true).order('featured', { ascending: false }).order('price_min')) as Hostel[],
   })
   const list = useMemo(() => {
     const s = search.trim().toLowerCase()

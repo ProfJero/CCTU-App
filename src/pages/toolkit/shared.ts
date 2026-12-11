@@ -26,7 +26,7 @@ export function useAcademicEvents() {
     queryFn: async () => {
       const from = new Date()
       from.setMonth(from.getMonth() - 1)
-      return unwrap(await supabase.from('events').select('*').gte('starts_on', from.toISOString().slice(0, 10)).order('starts_on').limit(200)) as EventItem[]
+      return unwrap(await supabase.from('events').select('*').eq('published', true).gte('starts_on', from.toISOString().slice(0, 10)).order('starts_on').limit(200)) as EventItem[]
     },
   })
 }

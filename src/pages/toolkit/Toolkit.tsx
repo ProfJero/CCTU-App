@@ -207,7 +207,7 @@ function Tasks() {
   }
 
   return (
-    <section className="card p-5">
+    <section id="tasks" className="card scroll-mt-20 p-5">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="section-title"><Icon name="checklist" /> Tasks & Deadlines</h2>
         <button className="btn-gold !py-1.5 text-xs" onClick={() => setAdding(true)}><Icon name="add" className="text-base" /> Add</button>
@@ -274,8 +274,8 @@ function TaskForm({ open, onClose }: { open: boolean; onClose: () => void }) {
           <div><label className="label" htmlFor="t-course">Course</label><input id="t-course" className="input" maxLength={60} placeholder="CSC 201" value={f.course} onChange={(e) => setF({ ...f, course: e.target.value })} /></div>
           <div><label className="label" htmlFor="t-dl">Deadline</label><input id="t-dl" type="date" className="input" value={f.deadline} onChange={(e) => setF({ ...f, deadline: e.target.value })} /></div>
         </div>
-        <div><span className="label">Priority</span>
-          <div className="flex gap-2">{['low', 'medium', 'high'].map((p) => <button type="button" key={p} onClick={() => setF({ ...f, priority: p })} className={clsx('chip flex-1 justify-center capitalize', f.priority === p && 'chip-active')}>{p}</button>)}</div>
+        <div role="group" aria-labelledby="task-priority-label"><span id="task-priority-label" className="label">Priority</span>
+          <div className="flex gap-2">{['low', 'medium', 'high'].map((p) => <button type="button" key={p} aria-pressed={f.priority === p} onClick={() => setF({ ...f, priority: p })} className={clsx('chip flex-1 justify-center capitalize', f.priority === p && 'chip-active')}>{p}</button>)}</div>
         </div>
         <button className="btn-gold w-full" disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : 'Save task'}</button>
       </form>
