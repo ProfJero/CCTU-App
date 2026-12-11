@@ -19,8 +19,10 @@ describe('cloudinarySignature', () => {
 
 describe('validation', () => {
   it('student IDs', () => {
-    expect(isValidStudentId('0521234')).toBe(true)
-    expect(isValidStudentId('BC/ITS/22/001')).toBe(true)
+    expect(isValidStudentId('05210001')).toBe(true)
+    expect(isValidStudentId('0521000123')).toBe(true)
+    expect(isValidStudentId('0521234')).toBe(false) // too short
+    expect(isValidStudentId('BC/ITS/22/001')).toBe(false) // digits only
     expect(isValidStudentId('ab')).toBe(false)
     expect(isValidStudentId("1' or '1'='1")).toBe(false)
     expect(isValidStudentId(42)).toBe(false)

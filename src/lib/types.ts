@@ -15,6 +15,43 @@ export interface Profile {
   is_suspended: boolean
   notifications_seen_at: string
   created_at: string
+  verification_status: VerificationStatus
+  verified_at: string | null
+  verification_note: string | null
+  verification_requested_at: string | null
+  id_photo_public_id: string | null
+  pending_student_id: string | null
+  notify_prefs: Record<string, boolean>
+}
+
+export type VerificationStatus = 'unverified' | 'verified' | 'rejected'
+
+export interface Banner {
+  id: string; title: string; subtitle: string | null; image_url: string | null; alt_text: string | null
+  link_url: string | null; cta_label: string | null; starts_at: string | null; ends_at: string | null
+  sort_order: number; active: boolean; created_at: string
+}
+
+export const CARD_LINK_KINDS = ['website', 'portfolio', 'instagram', 'tiktok', 'x', 'linkedin', 'whatsapp', 'facebook', 'youtube', 'github', 'snapchat', 'telegram', 'other'] as const
+export type CardLinkKind = (typeof CARD_LINK_KINDS)[number]
+export interface CardLink { kind: CardLinkKind; url: string; label?: string }
+
+export interface MyCard {
+  user_id: string; code: string; mode: 'page' | 'link'; target_url: string | null; links: CardLink[]
+  show_phone: boolean; show_whatsapp: boolean; whatsapp: string | null; links_disabled: boolean
+  disabled_reason: string | null; active: boolean
+}
+
+/** What /c/:code shows (from the card_lookup RPC). */
+export interface CardLookup {
+  status: 'active' | 'pending' | 'not_found'
+  viewer?: 'public' | 'staff'
+  full_name?: string; avatar_url?: string | null; department?: string | null; level?: string | null; school?: string | null
+  mode?: 'page' | 'link'; target_url?: string | null; links?: CardLink[]; phone?: string | null; whatsapp?: string | null
+  links_disabled?: boolean
+  // staff view only
+  student_id?: string | null; verification_status?: VerificationStatus; role?: Role; suspended?: boolean
+  card_active?: boolean; member_since?: string; verified_at?: string | null
 }
 
 export interface PublicProfile {

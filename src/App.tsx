@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
 import { AppShell } from './components/AppShell'
+import { countPageView } from './components/InstallPrompt'
 import { Icon, Spinner } from './components/ui'
 import { reportError, track } from './lib/track'
 import { ForgotPasswordPage, LoginPage, OnboardingPage, RegisterPage, ResetPasswordPage, SplashScreen } from './pages/Auth'
@@ -9,6 +10,14 @@ import HomePage, { NewsDetailPage } from './pages/Home'
 
 // Everything beyond the home screen is code-split so the first load stays small on mobile data.
 const Community = lazy(() => import('./pages/community/Community'))
+const CommunityRedirect = lazy(() => import('./pages/community/Community').then((m) => ({ default: m.CommunityRedirect })))
+const SocialHub = lazy(() => import('./pages/community/SocialHub'))
+const LostFound = lazy(() => import('./pages/community/LostFound'))
+const MarketplaceRoute = lazy(() => import('./pages/community/Community').then((m) => ({ default: m.MarketplaceRoute })))
+const Executives = lazy(() => import('./pages/community/Community').then((m) => ({ default: m.Executives })))
+const CardPage = lazy(() => import('./pages/Card'))
+const LeavePage = lazy(() => import('./pages/Card').then((m) => ({ default: m.LeavePage })))
+const Settings = lazy(() => import('./pages/Settings'))
 const PostPage = lazy(() => import('./pages/community/SocialHub').then((m) => ({ default: m.PostPage })))
 const Toolkit = lazy(() => import('./pages/toolkit/Toolkit'))
 const Timetable = lazy(() => import('./pages/toolkit/Timetable'))
@@ -68,7 +77,8 @@ function RequireAuth() {
   const loc = useLocation()
   if (loading) return <SplashScreen />
   if (!session) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />
-  if (profile && !profile.student_id && loc.pathname !== '/onboarding') return <Navigate to="/onboarding" replace />
+  // A student whose ID is in dispute (pending_student_id) can still use the app while an admin resolves it.
+  if (profile && !profile.student_id && !profile.pending_student_id && loc.pathname !== '/onboarding') return <Navigate to="/onboarding" replace />
   return <Outlet />
 }
 
@@ -77,6 +87,18 @@ function RequireRole({ role }: { role: 'admin' | 'super_admin' }) {
   if (!profile) return <Loader />
   const ok = role === 'admin' ? isAdmin : isSuperAdmin
   return ok ? <Outlet /> : <Navigate to="/home" replace />
+}
+
+/** Unknown URLs: inside the app shell when signed in, a plain page otherwise. Never a silent redirect to login. */
+function MaybeShell() {
+  const { session, loading } = useAuth()
+  if (loading) return <SplashScreen />
+  if (session) return <AppShell />
+  return (
+    <div className="min-h-dvh bg-background px-4 py-8">
+      <Outlet />
+    </div>
+  )
 }
 
 function PublicOnly({ children }: { children: ReactNode }) {
@@ -92,6 +114,7 @@ function Analytics() {
     const m = PAGE_METRICS[pathname.split('/')[1]]
     if (m && session) track(m)
     window.scrollTo(0, 0)
+    countPageView()
   }, [pathname, session])
   useEffect(() => {
     const onInstall = () => track('install')
@@ -114,12 +137,22 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/guidelines" element={<Guidelines />} />
+            <Route path="/privacy" element={<Navigate to="/guidelines#privacy" replace />} />
+            <Route path="/c/:code" element={<CardPage />} />
+            <Route path="/out" element={<LeavePage />} />
             <Route element={<RequireAuth />}>
               <Route path="/onboarding" element={<OnboardingPage />} />
               <Route element={<AppShell />}>
                 <Route path="/home" element={<HomePage />} />
                 <Route path="/news/:id" element={<NewsDetailPage />} />
-                <Route path="/community" element={<Community />} />
+                <Route path="/community" element={<Community />}>
+                  <Route index element={<CommunityRedirect />} />
+                  <Route path="social" element={<SocialHub />} />
+                  <Route path="lost-found" element={<LostFound />} />
+                  <Route path="marketplace" element={<MarketplaceRoute />} />
+                  <Route path="executives" element={<Executives />} />
+                  <Route path="*" element={<CommunityRedirect />} />
+                </Route>
                 <Route path="/post/:id" element={<PostPage />} />
                 <Route path="/toolkit" element={<Toolkit />} />
                 <Route path="/toolkit/timetable" element={<Timetable />} />
@@ -133,14 +166,17 @@ export default function App() {
                 <Route path="/voice" element={<Voice />} />
                 <Route path="/directory" element={<Directory />} />
                 <Route path="/profile" element={<Profile />} />
+                <Route path="/settings" element={<Settings />} />
                 <Route element={<RequireRole role="admin" />}>
                   <Route path="/admin" element={<Admin />} />
                 </Route>
                 <Route element={<RequireRole role="super_admin" />}>
                   <Route path="/dev" element={<Dev />} />
                 </Route>
-                <Route path="*" element={<NotFound />} />
               </Route>
+            </Route>
+            <Route element={<MaybeShell />}>
+              <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>
         </Suspense>

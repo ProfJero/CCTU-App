@@ -1,11 +1,18 @@
 import clsx from 'clsx'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { avatarUrl } from '../lib/media'
+import { iconFor } from './icons'
 
+/**
+ * Decorative SVG icon (Font Awesome). Always hidden from screen readers:
+ * give the surrounding button or link an aria-label / visible text instead.
+ * Size follows the font size (Tailwind text-* classes), like the old icon font.
+ */
 export function Icon({ name, fill, className }: { name: string; fill?: boolean; className?: string }) {
   return (
-    <span aria-hidden="true" className={clsx('material-symbols-outlined', fill && 'icon-fill', className)}>
-      {name}
+    <span aria-hidden="true" className={clsx('icon', className)}>
+      <FontAwesomeIcon icon={iconFor(name, fill)} />
     </span>
   )
 }

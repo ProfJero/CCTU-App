@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
@@ -10,9 +10,49 @@ import { friendlyError, supabase, unwrap } from '../../lib/supabase'
 import type { Comment, Post } from '../../lib/types'
 import { timeAgo } from '../../lib/utils'
 
+// A small first page paints quickly on 4G; later pages are bigger.
+const FIRST_PAGE = 8
 const PAGE = 15
 const AUTHOR = 'author:profiles!posts_author_profile_fk(id,full_name,avatar_url,role,department,level)'
-const FALLBACK_TAGS = ['cctu', 'srcevents', 'campuslife', 'examsvibes', 'hosteldeals', 'techchallenge', 'scholarship', 'studytips']
+const POST_COLS = `id,author_id,content,image_url,hashtags,poll_options,poll_counts,likes_count,comments_count,is_hidden,is_announcement,created_at,${AUTHOR}`
+const CACHE_KEY = 'cctu.feedCache.v1'
+
+async function fetchFeedPage(tag: string | null, before: string | null): Promise<Post[]> {
+  let q = supabase.from('posts').select(POST_COLS).order('created_at', { ascending: false }).limit(before ? PAGE : FIRST_PAGE)
+  if (before) q = q.lt('created_at', before)
+  if (tag) q = q.contains('hashtags', [tag])
+  return unwrap(await q) as unknown as Post[]
+}
+
+/** Last first page seen on this device: shown instantly while the fresh one loads. */
+function cachedFirstPage(): Post[] | undefined {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY)
+    if (!raw) return undefined
+    const { at, posts } = JSON.parse(raw) as { at: number; posts: Post[] }
+    return Date.now() - at < 3 * 86_400_000 ? posts : undefined
+  } catch { return undefined }
+}
+function rememberFirstPage(posts: Post[]) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), posts: posts.slice(0, FIRST_PAGE) })) } catch { /* quota / private mode */ }
+}
+
+const feedOptions = (tag: string | null) => ({
+  queryKey: ['feed', tag] as const,
+  initialPageParam: null as string | null,
+  staleTime: 60_000,
+  queryFn: ({ pageParam }: { pageParam: string | null }) => fetchFeedPage(tag, pageParam),
+  getNextPageParam: (last: Post[], all: Post[][]) => (last.length === (all.length === 1 ? FIRST_PAGE : PAGE) ? last[last.length - 1].created_at : undefined),
+})
+
+/** Called on hover / touch of a Social Hub link (see AppShell). */
+export function prefetchFeed(qc: QueryClient) {
+  void qc.prefetchInfiniteQuery(feedOptions(null))
+  void qc.prefetchQuery({ queryKey: ['trending'], staleTime: 15 * 60_000, queryFn: fetchTrending })
+}
+async function fetchTrending() {
+  return unwrap(await supabase.rpc('trending_hashtags', { p_limit: 8 })) as { tag: string; uses: number }[]
+}
 const EMOJIS = ['😀', '😂', '🔥', '🎉', '🙏', '💪', '📚', '🎓', '❤️', '👏']
 
 /** Render post text with clickable #hashtags. React escapes everything else. */
@@ -38,17 +78,22 @@ function useMyReactions(ids: string[]) {
     queryKey: ['my-reactions', me, ids.join(',')],
     enabled: ids.length > 0 && !!me,
     staleTime: 5 * 60_000,
+    placeholderData: (prev) => prev,
     queryFn: async () => {
-      const [likes, votes] = await Promise.all([
-        supabase.from('post_likes').select('post_id').eq('user_id', me).in('post_id', ids),
-        supabase.from('poll_votes').select('post_id,option_index').eq('user_id', me).in('post_id', ids),
-      ])
-      return {
-        likes: new Set((unwrap(likes) ?? []).map((l: { post_id: string }) => l.post_id)),
-        votes: new Map((unwrap(votes) ?? []).map((v: { post_id: string; option_index: number }) => [v.post_id, v.option_index])),
-      }
+      const r = unwrap(await supabase.rpc('my_reactions', { p_ids: ids.slice(0, 50) })) as { likes: string[]; votes: Record<string, number> }
+      return { likes: new Set(r.likes), votes: new Map(Object.entries(r.votes)) }
     },
   })
+}
+
+/** Shown instead of the composer / comment box to students who aren't verified yet. */
+export function VerifyToJoin({ what }: { what: string }) {
+  return (
+    <div className="card mb-5 flex items-center gap-3 p-4 text-sm">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-secondary-fixed text-secondary"><Icon name="verified_user" /></span>
+      <p className="flex-1 text-on-surface-variant">Only verified students can {what}. <Link to="/profile#verification" className="font-bold text-primary underline">Get verified</Link></p>
+    </div>
+  )
 }
 
 function Composer({ onPosted, autoFocus }: { onPosted: () => void; autoFocus?: boolean }) {
@@ -139,7 +184,7 @@ function Composer({ onPosted, autoFocus }: { onPosted: () => void; autoFocus?: b
 }
 
 function Comments({ post }: { post: Post }) {
-  const { profile, isAdmin } = useAuth()
+  const { profile, isAdmin, isVerified } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
   const [text, setText] = useState('')
@@ -179,10 +224,10 @@ function Comments({ post }: { post: Post }) {
         ))}
         {q.data?.length === 0 && <p className="text-xs text-outline">No comments yet. Start the conversation.</p>}
       </div>
-      <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add.mutate() }}>
+      {!isVerified ? <p className="mt-3 text-xs text-on-surface-variant">Only verified students can comment. <Link to="/profile#verification" className="font-bold text-primary underline">Get verified</Link></p> : <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add.mutate() }}>
         <input aria-label="Write a comment" className="input !rounded-full !bg-white !py-2" value={text} onChange={(e) => setText(e.target.value.slice(0, 500))} placeholder="Write a comment…" />
         <button className="btn-navy !rounded-full !px-3" disabled={add.isPending || !text.trim()} aria-label="Send comment"><Icon name="send" className="text-base" /></button>
-      </form>
+      </form>}
     </div>
   )
 }
@@ -359,30 +404,25 @@ export function ReportDialog({ open, onClose, targetType, targetId }: { open: bo
 }
 
 export default function SocialHub() {
+  const { isVerified } = useAuth()
   const [params, setParams] = useSearchParams()
   const tag = params.get('tag')
   const qc = useQueryClient()
-  const trending = useQuery({
-    queryKey: ['trending'],
-    staleTime: 15 * 60_000,
-    queryFn: async () => unwrap(await supabase.rpc('trending_hashtags', { p_limit: 8 })) as { tag: string; uses: number }[],
-  })
+  const trending = useQuery({ queryKey: ['trending'], staleTime: 15 * 60_000, queryFn: fetchTrending })
+  const [cached] = useState(() => (tag ? undefined : cachedFirstPage()))
   const feed = useInfiniteQuery({
-    queryKey: ['feed', tag],
-    initialPageParam: null as string | null,
-    staleTime: 60_000,
-    queryFn: async ({ pageParam }) => {
-      let q = supabase.from('posts').select(`*, ${AUTHOR}`).order('created_at', { ascending: false }).limit(PAGE)
-      if (pageParam) q = q.lt('created_at', pageParam)
-      if (tag) q = q.contains('hashtags', [tag])
-      return unwrap(await q) as Post[]
-    },
-    getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1].created_at : undefined),
+    ...feedOptions(tag),
+    placeholderData: cached ? { pages: [cached], pageParams: [null] } : undefined,
   })
+  useEffect(() => {
+    const first = feed.data?.pages[0]
+    if (!tag && first && !feed.isPlaceholderData) rememberFirstPage(first)
+  }, [feed.data, feed.isPlaceholderData, tag])
   const posts = feed.data?.pages.flat() ?? []
   const reactions = useMyReactions(posts.map((p) => p.id))
-  const setTag = (t: string | null) => setParams(t ? { tab: 'social', tag: t } : { tab: 'social' }, { replace: true })
-  const tags = trending.data?.length ? trending.data.map((t) => t.tag) : FALLBACK_TAGS
+  const setTag = (t: string | null) => setParams(t ? { tag: t } : {}, { replace: true })
+  // Only real hashtags: the section hides until there are enough posts to trend.
+  const tags = (trending.data ?? []).map((t) => t.tag)
 
   // infinite scroll sentinel
   const sentinel = useRef<HTMLDivElement>(null)
@@ -396,25 +436,29 @@ export default function SocialHub() {
 
   return (
     <div className="mx-auto max-w-2xl">
-      <section className="mb-4">
-        <div className="mb-2 flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-on-surface-variant"><Icon name="trending_up" className="text-base" /> Trending on CCTU</div>
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-          {tag && <button className="chip chip-active" onClick={() => setTag(null)}>#{tag} ✕</button>}
-          {tags.filter((t) => t !== tag).map((t) => <button key={t} className="chip" onClick={() => setTag(t)}>#{t}</button>)}
-        </div>
-      </section>
-      <Composer autoFocus={params.get('compose') === '1'} onPosted={() => qc.invalidateQueries({ queryKey: ['feed'] })} />
-      {feed.isLoading && <div className="space-y-4">{[1, 2].map((i) => <Skeleton key={i} className="h-48" />)}</div>}
+      {(tags.length > 0 || tag) && (
+        <section className="mb-4" aria-label="Trending hashtags">
+          <div className="mb-2 flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-on-surface-variant"><Icon name="trending_up" className="text-base" /> Trending on CCTU</div>
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            {tag && <button className="chip chip-active" onClick={() => setTag(null)} aria-label={`Clear #${tag} filter`}>#{tag} ✕</button>}
+            {tags.filter((t) => t !== tag).map((t) => <button key={t} className="chip" onClick={() => setTag(t)}>#{t}</button>)}
+          </div>
+        </section>
+      )}
+      {isVerified
+        ? <Composer autoFocus={params.get('compose') === '1'} onPosted={() => { try { localStorage.removeItem(CACHE_KEY) } catch { /* ignore */ } void qc.invalidateQueries({ queryKey: ['feed'] }) }} />
+        : <VerifyToJoin what="post in the Social Hub" />}
+      {feed.isPending && <div className="space-y-4" aria-busy="true" aria-label="Loading posts">{[1, 2].map((i) => <Skeleton key={i} className="h-48" />)}</div>}
       {feed.error && <ErrorState error={feed.error} retry={() => feed.refetch()} />}
       {feed.data && posts.length === 0 && <EmptyState icon="forum" title={tag ? `No posts with #${tag}` : 'No posts yet'}>Be the first to share something!</EmptyState>}
-      <div className="space-y-4">
+      <div className="stagger space-y-4">
         {posts.map((p) => (
           <PostCard key={p.id} post={p} liked={reactions.data?.likes.has(p.id) ?? false} vote={reactions.data?.votes.get(p.id)} onTag={setTag} />
         ))}
       </div>
       <div ref={sentinel} className="h-10" />
       {feed.isFetchingNextPage && <div className="grid place-items-center"><Spinner /></div>}
-      {!feed.hasNextPage && posts.length > PAGE && <p className="py-4 text-center text-xs text-outline">You’re all caught up ✨</p>}
+      {!feed.hasNextPage && posts.length > FIRST_PAGE && <p className="py-4 text-center text-xs text-outline">You’re all caught up ✨</p>}
     </div>
   )
 }
@@ -424,12 +468,12 @@ export function PostPage() {
   const { id } = useParams()
   const q = useQuery({
     queryKey: ['post', id],
-    queryFn: async () => unwrap(await supabase.from('posts').select(`*, ${AUTHOR}`).eq('id', id!).maybeSingle()) as Post | null,
+    queryFn: async () => unwrap(await supabase.from('posts').select(POST_COLS).eq('id', id!).maybeSingle()) as unknown as Post | null,
   })
   const reactions = useMyReactions(q.data ? [q.data.id] : [])
   return (
     <div className="mx-auto max-w-2xl">
-      <Link to="/community?tab=social" className="mb-3 inline-flex items-center gap-1 text-sm font-semibold text-primary"><Icon name="arrow_back" className="text-base" /> Social Hub</Link>
+      <Link to="/community/social" className="mb-3 inline-flex items-center gap-1 text-sm font-semibold text-primary"><Icon name="arrow_back" className="text-base" /> Social Hub</Link>
       {q.isLoading && <Skeleton className="h-48" />}
       {q.data === null && <EmptyState title="This post is no longer available" />}
       {q.data && <PostCard post={q.data} liked={reactions.data?.likes.has(q.data.id) ?? false} vote={reactions.data?.votes.get(q.data.id)} onTag={() => {}} />}

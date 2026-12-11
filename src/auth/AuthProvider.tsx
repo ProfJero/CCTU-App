@@ -11,6 +11,8 @@ interface AuthState {
   loading: boolean
   isAdmin: boolean
   isSuperAdmin: boolean
+  /** Verified students (and staff) may post, comment, sell, book and show a live SRC card. */
+  isVerified: boolean
   refreshProfile: () => Promise<void>
   signInWithStudentId: (studentId: string, password: string) => Promise<void>
   signInWithEmail: (email: string, password: string) => Promise<void>
@@ -48,7 +50,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // defer to avoid calling Supabase inside the auth callback lock
         setTimeout(() => void loadProfile(s), 0)
       }
-      if (event === 'SIGNED_OUT') qc.clear()
+      if (event === 'SIGNED_OUT') {
+        qc.clear()
+        // the cached feed page is personal-ish (shared devices): drop it on sign-out
+        try { localStorage.removeItem('cctu.feedCache.v1') } catch { /* private mode */ }
+      }
     })
     return () => {
       active = false
@@ -64,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       isAdmin: effectiveRole === 'admin' || effectiveRole === 'super_admin',
       isSuperAdmin: effectiveRole === 'super_admin',
+      isVerified: effectiveRole === 'admin' || effectiveRole === 'super_admin' || profile?.verification_status === 'verified',
       refreshProfile: () => loadProfile(session),
       async signInWithStudentId(studentId, password) {
         const tokens = await api.studentLogin(studentId.trim(), password)
@@ -75,6 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error
       },
       async signOut() {
+        // stop this device's push notifications before the session goes away
+        await import('../lib/push').then((m) => m.disablePush()).catch(() => {})
         await supabase.auth.signOut()
         setProfile(null)
       },

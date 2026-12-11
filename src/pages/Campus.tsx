@@ -1,6 +1,6 @@
 /** Smaller campus pages: Clubs, SRC Documents, Campus Directory, Guidelines, 404. */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Badge, ChipRow, EmptyState, ErrorState, Icon, PageHeader, SearchBox, Skeleton, useToast } from '../components/ui'
@@ -163,11 +163,15 @@ export function GuidelinesPage() {
           <div key={title} className="card p-4"><Icon name={icon} className="text-secondary" /><h3 className="mt-1 font-bold text-primary">{title}</h3><p className="text-sm text-on-surface-variant">{body}</p></div>
         ))}
       </div>
-      <section className="card mt-5 space-y-2 p-5 text-sm text-on-surface-variant">
-        <h2 className="font-bold text-primary">How we handle your data</h2>
-        <p>We store only what the app needs: your name, student ID, institutional email, programme details and what you choose to post. Passwords are handled by our authentication provider and are never visible to the SRC.</p>
-        <p>Anonymous SRC Voice submissions hide your identity from SRC admins. Your GPA calculator entries never leave your device.</p>
-        <p>Images you upload are stored on our media provider (Cloudinary). You can delete your own posts, listings and reports at any time. To delete your account, contact the SRC.</p>
+      <section id="privacy" className="card mt-5 scroll-mt-20 space-y-2 p-5 text-sm text-on-surface-variant">
+        <h2 className="font-bold text-primary">Privacy notice: how we handle your data</h2>
+        <p>We store only what the app needs: your name, student ID, email, programme details and what you choose to post. Passwords are handled by our authentication provider (Supabase) and are never visible to the SRC.</p>
+        <p><b>Verification.</b> If you verify with a photo of your student ID, the photo is stored as a private file on our media provider (Cloudinary). Only SRC admins can view it, through a link the app creates for them, to check that you are a CCTU student.</p>
+        <p><b>Your SRC card.</b> Your card’s QR code opens a public page with your photo, name, department and level, plus any links you add. It never shows your student ID, email or phone unless you switch phone or WhatsApp on. Signed-in SRC admins who scan it also see your student ID and verification status. You can make a new QR code at any time; the old one stops working.</p>
+        <p><b>Anonymous SRC Voice.</b> Anonymous submissions are hidden from SRC admins in the app. They are still linked to your account in the database so that you can follow replies. Database administrators could technically see that link.</p>
+        <p><b>Notifications.</b> If you turn on push notifications, we store your browser’s push address so we can reach you. Turn them off, or sign out on that device, to remove it.</p>
+        <p>Your GPA calculator entries never leave your device. Images you upload are stored on Cloudinary.</p>
+        <p><b>Deleting your account.</b> In Settings → Delete my account you can delete your account yourself. We delete your profile, posts, comments, likes, poll votes, listings, Lost &amp; Found reports, content reports, tasks, event RSVPs, club memberships, hostel requests, SRC card, notifications and push subscriptions, and the images you uploaded (including any ID photo). SRC Voice submissions are deleted too, together with their replies. Admin audit records stay, but no longer point to you, as do activity counts that hold no personal details. Copies in backups are removed within the provider’s backup window (up to 7 days).</p>
       </section>
       <p className="mt-4 text-center text-sm"><Link to="/" className="font-bold text-primary">← Back to the app</Link></p>
     </div>
@@ -175,13 +179,24 @@ export function GuidelinesPage() {
 }
 
 export function NotFoundPage() {
+  const { session } = useAuth()
+  useEffect(() => { document.title = 'Page not found · CCTU SRC' }, [])
   return (
     <div className="grid min-h-[60vh] place-items-center p-6 text-center">
       <div>
         <p className="text-7xl font-black text-primary/10">404</p>
         <h1 className="text-xl font-extrabold text-primary">Page not found</h1>
         <p className="mt-1 text-sm text-on-surface-variant">The page you’re looking for doesn’t exist or has moved.</p>
-        <Link to="/home" className="btn-navy mt-4 inline-flex">Go home</Link>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {session ? (
+            <Link to="/home" className="btn-navy inline-flex">Go home</Link>
+          ) : (
+            <>
+              <Link to="/login" className="btn-navy inline-flex">Sign in</Link>
+              <Link to="/register" className="btn-outline inline-flex">Create an account</Link>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )

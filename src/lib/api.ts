@@ -25,7 +25,16 @@ export const api = {
   signUpload: (folder: string, kind: 'image' | 'raw' = 'image') =>
     call<{
       signature: string; timestamp: number; api_key: string; folder: string
-      allowed_formats: string; upload_url: string; cloud_name: string
+      allowed_formats: string; upload_url: string; cloud_name: string; type?: string
+      fields: Record<string, string | number>
     }>('/media/sign', { method: 'POST', body: JSON.stringify({ folder, kind }) }, true),
   devUsage: () => call<Record<string, any>>('/dev/usage', {}, true),
+  verificationPhoto: (userId: string) => call<{ url: string }>(`/verification/photo?user=${encodeURIComponent(userId)}`, {}, true),
+  reportCard: (code: string, reason: string) =>
+    call<{ ok: true }>('/cards/report', { method: 'POST', body: JSON.stringify({ code, reason }) }, true),
+  deleteAccount: () => call<{ ok: true }>('/account/delete', { method: 'POST', body: JSON.stringify({ confirm: 'DELETE' }) }, true),
+  pushKey: () => call<{ publicKey: string }>('/push/key'),
+  pushBroadcast: (body: { title: string; body: string; link: string | null; broadcast?: number; after?: string | null }) =>
+    call<{ broadcast: number; sent: number; failed: number; removed: number; next: string | null; done: boolean }>(
+      '/push/broadcast', { method: 'POST', body: JSON.stringify(body) }, true),
 }

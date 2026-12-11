@@ -1,62 +1,61 @@
 import clsx from 'clsx'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { EmptyState, ErrorState, Icon, Modal, Skeleton, Spinner } from '../../components/ui'
+import { communityRedirect, EXECUTIVES, LOST_FOUND, MARKET, SOCIAL } from '../../components/nav'
 import { useFeature, useTable } from '../../lib/hooks'
 import { img } from '../../lib/media'
 import { track } from '../../lib/track'
 import type { Executive } from '../../lib/types'
 import { safeUrl } from '../../lib/utils'
 
-const SocialHub = lazy(() => import('./SocialHub'))
-const LostFound = lazy(() => import('./LostFound'))
-const Marketplace = lazy(() => import('./Marketplace'))
+export const SocialHub = lazy(() => import('./SocialHub'))
+export const LostFound = lazy(() => import('./LostFound'))
+export const Marketplace = lazy(() => import('./Marketplace'))
 
-type Tab = 'executives' | 'social' | 'lostfound' | 'market'
+/** /community?tab=… (old links) -> /community/<tab>, keeping ?tag= and ?compose=. */
+export function CommunityRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={communityRedirect(search)} replace />
+}
 
-export default function CommunityPage() {
-  const [params, setParams] = useSearchParams()
+/** Layout for /community/*: a tab bar where every tab is a real route. */
+export default function CommunityLayout() {
   const marketOn = useFeature('marketplace')
-  const tab = (params.get('tab') as Tab) || 'executives'
   useEffect(() => { track('page_community') }, [])
-  const tabs: { id: Tab; label: string; icon: string }[] = [
-    { id: 'executives', label: 'Executives', icon: 'diversity_3' },
-    { id: 'social', label: 'Social Hub', icon: 'forum' },
-    { id: 'lostfound', label: 'Lost & Found', icon: 'search' },
-    ...(marketOn ? [{ id: 'market' as Tab, label: 'Marketplace', icon: 'storefront' }] : []),
-  ]
+  const tabs = [SOCIAL, LOST_FOUND, ...(marketOn ? [MARKET] : []), EXECUTIVES]
   return (
     <div className="mx-auto max-w-5xl">
-      <div className="no-scrollbar mx-auto mb-5 flex max-w-2xl gap-1 overflow-x-auto rounded-xl bg-surface-container-low p-1" role="tablist">
+      <nav aria-label="Community" className="no-scrollbar mx-auto mb-5 flex max-w-2xl gap-1 overflow-x-auto rounded-xl bg-surface-container-low p-1">
         {tabs.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setParams({ tab: t.id }, { replace: true })}
-            className={clsx('flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold tracking-wide transition', tab === t.id ? 'bg-white text-primary shadow' : 'text-on-surface-variant')}
+          <NavLink
+            key={t.to}
+            to={t.to}
+            className={({ isActive }) => clsx('flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold tracking-wide transition', isActive ? 'bg-white text-primary shadow' : 'text-on-surface-variant hover:text-primary')}
           >
-            <Icon name={t.icon} className="text-base" />
+            <Icon name={t.icon} className="text-sm" />
             {t.label}
-          </button>
+          </NavLink>
         ))}
-      </div>
+      </nav>
       <Suspense fallback={<div className="grid place-items-center py-10"><Spinner /></div>}>
-        {tab === 'executives' && <Executives />}
-        {tab === 'social' && <SocialHub />}
-        {tab === 'lostfound' && <LostFound />}
-        {tab === 'market' && marketOn && <Marketplace />}
+        <Outlet />
       </Suspense>
     </div>
   )
 }
 
-function Executives() {
+export function MarketplaceRoute() {
+  const on = useFeature('marketplace')
+  return on ? <Marketplace /> : <EmptyState icon="storefront" title="The Marketplace is switched off for now" />
+}
+
+export function Executives() {
   const q = useTable<Executive>('executives', { order: 'sort_order', filter: (x) => x.eq('active', true), staleMinutes: 30 })
   const [open, setOpen] = useState<Executive | null>(null)
   if (q.isLoading) return <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-80" />)}</div>
   if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
-  if (!q.data?.length) return <EmptyState icon="diversity_3" title="Executives will be listed here soon" />
+  if (!q.data?.length) return <EmptyState icon="diversity_3" title="Executive profiles coming soon">The SRC will publish its executives here once their profiles are ready.</EmptyState>
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -66,7 +65,7 @@ function Executives() {
               {l.image_url ? (
                 <img src={img(l.image_url, 600)} alt={l.name} loading="lazy" className="h-full w-full object-cover object-[center_20%] transition duration-300 group-hover:scale-105" />
               ) : (
-                <div className="grid h-full place-items-center"><Icon name="person" className="text-7xl text-white/30" /></div>
+                <div className="grid h-full place-items-center" aria-hidden="true"><span className="text-6xl font-black tracking-wide text-white/40">{initials(l.name)}</span></div>
               )}
             </div>
             <div className="p-4">
@@ -109,6 +108,8 @@ function Executives() {
     </>
   )
 }
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
 
 const Row = ({ icon, text }: { icon: string; text: string }) => (
   <div className="flex items-center gap-3 rounded-xl bg-surface-container-low p-2.5">

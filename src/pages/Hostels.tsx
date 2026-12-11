@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
+import { Link } from 'react-router-dom'
 import { Badge, ChipRow, EmptyState, ErrorState, Icon, Modal, PageHeader, SearchBox, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
 import { useFeature } from '../lib/hooks'
 import { img } from '../lib/media'
@@ -43,7 +44,7 @@ export default function HostelsPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader icon="home_work" title="Find Your Hostel" subtitle="Verified accommodation options around campus. Compare prices, amenities and availability.">
+      <PageHeader icon="home_work" title="Find Your Hostel" subtitle="Accommodation options around campus. Compare prices, amenities and availability.">
         <div className="mt-4 flex gap-2">
           {(['browse', 'mine'] as const).map((t) => (
             <button key={t} onClick={() => setTab(t)} className={clsx('rounded-xl px-4 py-2 text-xs font-bold', tab === t ? 'bg-secondary-container text-primary' : 'bg-white/10 text-white')}>{t === 'browse' ? 'Browse hostels' : 'My requests'}</button>
@@ -58,7 +59,7 @@ export default function HostelsPage() {
           {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
           {featured && filter === 'all' && !search && (
             <button onClick={() => setOpen(featured)} className="group relative mb-6 block w-full overflow-hidden rounded-2xl text-left shadow-lg">
-              <img src={img(featured.image_url, 1400)} alt="" className="h-56 w-full object-cover transition duration-500 group-hover:scale-105 md:h-72" />
+              <HostelImage h={featured} width={1400} className="h-56 w-full object-cover transition duration-500 group-hover:scale-105 md:h-72" />
               <div className="absolute inset-0 bg-gradient-to-t from-primary via-primary/40 to-transparent" />
               <div className="absolute bottom-0 p-5 text-white">
                 <Badge tone="gold">★ Featured</Badge>
@@ -73,7 +74,7 @@ export default function HostelsPage() {
             {list.map((h) => (
               <button key={h.id} onClick={() => setOpen(h)} className="card overflow-hidden text-left transition hover:-translate-y-0.5 hover:shadow-md">
                 <div className="relative h-44 bg-surface-container-low">
-                  {h.image_url && <img src={img(h.image_url, 700)} alt="" loading="lazy" className="h-full w-full object-cover" />}
+                  <HostelImage h={h} width={700} className="h-full w-full object-cover" />
                   <span className="absolute left-3 top-3"><Badge tone={AVAIL[h.availability].tone}>{AVAIL[h.availability].label}</Badge></span>
                   <span className="absolute right-3 top-3 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold capitalize text-primary">{h.gender}</span>
                 </div>
@@ -95,8 +96,20 @@ export default function HostelsPage() {
   )
 }
 
+/** Photo when there is one; otherwise a branded tile with the hostel's initials (never an empty box). */
+function HostelImage({ h, width, className }: { h: Hostel; width: number; className: string }) {
+  const [broken, setBroken] = useState(false)
+  if (h.image_url && !broken) return <img src={img(h.image_url, width)} alt="" loading="lazy" onError={() => setBroken(true)} className={className} />
+  const initials = h.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+  return (
+    <div className={clsx(className, 'grid place-items-center bg-gradient-to-br from-primary-container to-primary')} aria-hidden="true">
+      <span className="text-4xl font-black tracking-wide text-white/40">{initials || 'H'}</span>
+    </div>
+  )
+}
+
 function HostelDetail({ h, onClose, onBooked }: { h: Hostel; onClose: () => void; onBooked: () => void }) {
-  const { profile } = useAuth()
+  const { profile, isVerified } = useAuth()
   const bookingOn = useFeature('hostel_booking')
   const qc = useQueryClient()
   const toast = useToast()
@@ -115,7 +128,7 @@ function HostelDetail({ h, onClose, onBooked }: { h: Hostel; onClose: () => void
   }
   return (
     <Modal open onClose={onClose} title={h.name} wide>
-      {h.image_url && <img src={img(h.image_url, 1000)} alt="" className="mb-4 h-56 w-full rounded-xl object-cover" />}
+      <HostelImage h={h} width={1000} className="mb-4 h-56 w-full rounded-xl object-cover" />
       <div className="flex flex-wrap gap-2"><Badge tone={AVAIL[h.availability].tone}>{AVAIL[h.availability].label}</Badge><Badge tone="grey">{h.gender}</Badge>{h.near_campus && <Badge>Near campus</Badge>}</div>
       <p className="mt-3 text-2xl font-black text-primary">{price(h)} <span className="text-xs font-normal text-outline">/ academic year</span></p>
       <p className="mt-1 text-sm text-on-surface-variant"><Icon name="location_on" className="align-middle text-base" /> {h.location}{h.distance ? ` • ${h.distance}` : ''}</p>
@@ -129,8 +142,9 @@ function HostelDetail({ h, onClose, onBooked }: { h: Hostel; onClose: () => void
       <div className="mt-5 flex flex-wrap gap-2">
         {h.contact_phone && <a className="btn-outline" href={`tel:${h.contact_phone}`}><Icon name="call" className="text-base" /> Call</a>}
         {h.contact_whatsapp && <a className="btn-outline" href={wa(h.contact_whatsapp)} target="_blank" rel="noopener noreferrer"><Icon name="chat" className="text-base" /> WhatsApp</a>}
-        {bookingOn && h.availability !== 'fully_booked' && !form && <button className="btn-gold flex-1" onClick={() => setForm(true)}>Request a room</button>}
-        {h.availability === 'fully_booked' && bookingOn && !form && <button className="btn-outline flex-1" onClick={() => setForm(true)}>Join waitlist</button>}
+        {bookingOn && !isVerified && <p className="w-full text-xs text-on-surface-variant">Only verified students can request rooms. <Link to="/profile#verification" className="font-bold text-primary underline">Get verified</Link></p>}
+        {bookingOn && isVerified && h.availability !== 'fully_booked' && !form && <button className="btn-gold flex-1" onClick={() => setForm(true)}>Request a room</button>}
+        {h.availability === 'fully_booked' && bookingOn && isVerified && !form && <button className="btn-outline flex-1" onClick={() => setForm(true)}>Join waitlist</button>}
       </div>
       {form && (
         <form onSubmit={submit} className="mt-4 space-y-3 rounded-xl bg-surface-container-low p-4">

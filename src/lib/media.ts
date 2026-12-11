@@ -2,7 +2,7 @@ import { api } from './api'
 
 export type UploadFolder =
   | 'avatars' | 'posts' | 'lost_found' | 'marketplace'
-  | 'news' | 'events' | 'executives' | 'hostels' | 'clubs' | 'documents' | 'resources'
+  | 'news' | 'events' | 'executives' | 'hostels' | 'clubs' | 'documents' | 'resources' | 'banners' | 'verification'
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 export const MAX_DOC_BYTES = 10 * 1024 * 1024 // Cloudinary free plan per-file cap
@@ -30,8 +30,15 @@ export async function compressImage(file: File, maxDim = 1600, quality = 0.82): 
   }
 }
 
+export interface UploadResult { secure_url: string; public_id: string; format: string }
+
 /** Upload a file to Cloudinary with a signature issued by the cctu-api Worker. Returns the secure URL. */
 export async function uploadMedia(file: File, folder: UploadFolder, kind: 'image' | 'raw' = 'image'): Promise<string> {
+  return (await uploadMediaDetailed(file, folder, kind)).secure_url
+}
+
+/** Same as uploadMedia, but also returns Cloudinary's public_id (needed for private assets). */
+export async function uploadMediaDetailed(file: File, folder: UploadFolder, kind: 'image' | 'raw' = 'image'): Promise<UploadResult> {
   if (kind === 'image' && !file.type.startsWith('image/')) throw new Error('Please choose an image file.')
   const limit = kind === 'image' ? MAX_IMAGE_BYTES : MAX_DOC_BYTES
   if (file.size > limit) throw new Error(`File is too large (max ${Math.round(limit / 1024 / 1024)} MB).`)
@@ -40,15 +47,12 @@ export async function uploadMedia(file: File, folder: UploadFolder, kind: 'image
   const body = kind === 'image' ? await compressImage(file) : file
   const form = new FormData()
   form.append('file', body, file.name.replace(/\.[^.]+$/, '') + (body !== file ? '.webp' : file.name.match(/\.[^.]+$/)?.[0] ?? ''))
-  form.append('api_key', sig.api_key)
-  form.append('timestamp', String(sig.timestamp))
-  form.append('signature', sig.signature)
-  form.append('folder', sig.folder)
-  form.append('allowed_formats', sig.allowed_formats)
+  // every signed parameter (incl. type=authenticated for private folders) must be sent back as-is
+  for (const [k, v] of Object.entries(sig.fields)) form.append(k, String(v))
   const res = await fetch(sig.upload_url, { method: 'POST', body: form })
-  const data = (await res.json().catch(() => ({}))) as { secure_url?: string; error?: { message?: string } }
+  const data = (await res.json().catch(() => ({}))) as { secure_url?: string; public_id?: string; format?: string; error?: { message?: string } }
   if (!res.ok || !data.secure_url) throw new Error(data.error?.message ?? 'Upload failed')
-  return data.secure_url
+  return { secure_url: data.secure_url, public_id: data.public_id ?? '', format: data.format ?? 'jpg' }
 }
 
 /**
@@ -59,7 +63,6 @@ export function img(url: string | null | undefined, width = 800): string {
   if (!url) return ''
   const m = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/.exec(url)
   if (m) return `${m[1]}f_auto,q_auto,c_limit,w_${width}/${m[2]}`
-  if (url.startsWith('https://images.unsplash.com/')) return url.replace(/([?&])w=\d+/, `$1w=${width}`)
   return url
 }
 

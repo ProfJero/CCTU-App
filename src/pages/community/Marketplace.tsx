@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthProvider'
 import { ImagePicker } from '../../components/ImagePicker'
 import { Avatar, Badge, ChipRow, EmptyState, ErrorState, Icon, Modal, SearchBox, Skeleton, Spinner, useConfirm, useToast } from '../../components/ui'
@@ -21,7 +22,7 @@ function contactLink(contact: string | null) {
 }
 
 export default function Marketplace() {
-  const { profile } = useAuth()
+  const { profile, isVerified } = useAuth()
   const [cat, setCat] = useState('all')
   const [search, setSearch] = useState('')
   const [selling, setSelling] = useState(false)
@@ -41,7 +42,9 @@ export default function Marketplace() {
     <div>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="flex-1"><SearchBox value={search} onChange={setSearch} placeholder="Search textbooks, gadgets, services…" /></div>
-        <button className="btn-gold" onClick={() => setSelling(true)}><Icon name="sell" className="text-base" /> Sell something</button>
+        {isVerified
+          ? <button className="btn-gold" onClick={() => setSelling(true)}><Icon name="sell" className="text-base" /> Sell something</button>
+          : <Link to="/profile#verification" className="btn-outline text-xs"><Icon name="verified_user" className="text-base" /> Verify to sell</Link>}
       </div>
       <div className="mb-4"><ChipRow value={cat} onChange={setCat} options={[{ value: 'all', label: 'All' }, ...CATS.map((c) => ({ value: c, label: c })), { value: 'mine', label: 'My listings' }]} /></div>
       <p className="mb-3 rounded-xl bg-secondary-fixed/40 p-2.5 text-[11px] text-secondary"><Icon name="shield" className="mr-1 align-middle text-sm" />Meet in public places on campus and never pay before seeing an item. The SRC does not handle payments.</p>

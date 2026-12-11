@@ -117,3 +117,47 @@ export function whenLabel(day: string) {
   if (n === -1) return 'Yesterday'
   return n > 0 ? `In ${n} days` : `${-n} days ago`
 }
+
+// ------------------------------------------------------------------ student IDs
+/** One format everywhere (sign-up form, login, Worker, database): 8–12 digits. */
+export const STUDENT_ID_RE = /^[0-9]{8,12}$/
+export const STUDENT_ID_PLACEHOLDER = 'e.g. 0521XXXXXX'
+export const STUDENT_ID_HINT = 'Your student ID: 8 to 12 digits, numbers only'
+export const normalizeStudentId = (v: string) => v.replace(/\s+/g, '').trim()
+
+// ------------------------------------------------------------------ links (SRC card)
+/** Mirrors private.is_safe_https() in the database: https only, real host name, no spaces/quotes. */
+const SAFE_HTTPS_RE =
+  /^https:\/\/[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*\.[A-Za-z]{2,24}(:[0-9]{2,5})?([/?#][^\s<>"'`\\]*)?$/
+export const isSafeHttps = (url: string | null | undefined): url is string =>
+  !!url && url.length >= 12 && url.length <= 300 && SAFE_HTTPS_RE.test(url)
+
+/** Turn "instagram.com/x" or "HTTPS://Site.com" into "https://instagram.com/x" (never upgrades other schemes). */
+export function normalizeHttps(input: string): string {
+  const v = input.trim()
+  if (/^https:\/\//i.test(v)) return 'https://' + v.slice(8)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return v // keep other schemes so validation rejects them
+  return 'https://' + v.replace(/^\/+/, '')
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+/** Academic year label: the year starts in August ("2026/2027"). */
+export function academicYear(d = new Date()) {
+  const y = d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1
+  return `${y}/${y + 1}`
+}
+
+/** Haptic tick on Android (ignored where unsupported, e.g. iOS). */
+export function haptic(ms = 10) {
+  try { navigator.vibrate?.(ms) } catch { /* not allowed */ }
+}
+
+export const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches

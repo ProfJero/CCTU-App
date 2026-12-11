@@ -13,7 +13,8 @@ const baseEnv: Env = {
 }
 const TOKEN = 'eyJ' + 'a'.repeat(60)
 
-function mockSupabase(opts: { email?: string | null; tokenOk?: boolean; role?: string; userOk?: boolean } = {}) {
+type RpcMock = Record<string, { status?: number; body: unknown }>
+function mockSupabase(opts: { email?: string | null; tokenOk?: boolean; role?: string; userOk?: boolean; rpc?: RpcMock; cloudinaryOk?: boolean } = {}) {
   const calls: { url: string; body?: string }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo, init?: RequestInit) => {
     const url = String(input)
@@ -29,6 +30,9 @@ function mockSupabase(opts: { email?: string | null; tokenOk?: boolean; role?: s
     }
     if (url.endsWith('/rest/v1/rpc/my_role')) return new Response(JSON.stringify(opts.role ?? 'student'))
     if (url.endsWith('/auth/v1/health')) return new Response('{}')
+    const fn = /\/rest\/v1\/rpc\/([a-z_]+)$/.exec(url)?.[1]
+    if (fn && opts.rpc?.[fn]) return new Response(JSON.stringify(opts.rpc[fn].body), { status: opts.rpc[fn].status ?? 200 })
+    if (url.startsWith('https://api.cloudinary.com/')) return new Response('{}', { status: opts.cloudinaryOk === false ? 500 : 200 })
     return new Response('not mocked', { status: 500 })
   }))
   return calls
@@ -95,7 +99,7 @@ describe('POST /api/media/sign', () => {
     const res = await worker.fetch(post('/api/media/sign', { folder: 'posts' }, { authorization: `Bearer ${TOKEN}` }), baseEnv)
     expect(res.status).toBe(200)
     const b = (await res.json()) as Record<string, string>
-    expect(b.folder).toBe('cctu/posts/user-123')
+    expect(b.folder).toBe('cctu/posts/user-1234-5678')
     expect(b.signature).toMatch(/^[0-9a-f]{40}$/)
     expect(JSON.stringify(b)).not.toContain('shh') // secret never leaves the worker
   })
@@ -144,5 +148,106 @@ describe('misc routes', () => {
     const res = await worker.fetch(new Request('https://cctu.pages.dev/api/nope', { headers: { origin: 'https://evil.example' } }), baseEnv)
     expect(res.status).toBe(404)
     expect(res.headers.get('access-control-allow-origin')).toBeNull()
+  })
+})
+
+const auth = { authorization: `Bearer ${TOKEN}` }
+
+describe('private verification photos', () => {
+  it('lets students sign uploads only as private (authenticated) assets', async () => {
+    mockSupabase({ role: 'student' })
+    const res = await worker.fetch(post('/api/media/sign', { folder: 'verification' }, auth), baseEnv)
+    const b = (await res.json()) as { type: string; fields: Record<string, string> }
+    expect(res.status).toBe(200)
+    expect(b.type).toBe('authenticated')
+    expect(b.fields.type).toBe('authenticated') // signed together with the other params
+  })
+  it('only admins can open an ID photo', async () => {
+    mockSupabase({ role: 'student' })
+    const res = await worker.fetch(new Request('https://cctu.pages.dev/api/verification/photo?user=00000000-0000-0000-0000-000000000001', { headers: auth }), baseEnv)
+    expect(res.status).toBe(403)
+  })
+  it('admins get a signed, private delivery link', async () => {
+    mockSupabase({ role: 'admin', rpc: { admin_verification_photo: { body: [{ public_id: 'cctu/verification/u/a1', format: 'jpg' }] } } })
+    const res = await worker.fetch(new Request('https://cctu.pages.dev/api/verification/photo?user=00000000-0000-0000-0000-000000000001', { headers: auth }), baseEnv)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { url: string }).url).toContain('/image/authenticated/s--')
+  })
+})
+
+describe('POST /api/cards/report', () => {
+  it('validates input before reaching the database', async () => {
+    const calls = mockSupabase()
+    const res = await worker.fetch(post('/api/cards/report', { code: 'short', reason: 'x' }), baseEnv)
+    expect(res.status).toBe(400)
+    expect(calls.length).toBe(0)
+  })
+  it('accepts anonymous reports and never sends the raw IP to the database', async () => {
+    const calls = mockSupabase({ rpc: { worker_report_card: { body: 'ok' } } })
+    const req = new Request('https://cctu.pages.dev/api/cards/report', {
+      method: 'POST', body: JSON.stringify({ code: 'A'.repeat(24), reason: 'Fake card' }),
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.9' },
+    })
+    const res = await worker.fetch(req, baseEnv)
+    expect(res.status).toBe(200)
+    expect(calls.some((c) => c.body?.includes('203.0.113.9'))).toBe(false)
+  })
+  it('is rate limited per IP', async () => {
+    mockSupabase()
+    const env = { ...baseEnv, API_RL: { limit: async () => ({ success: false }) } }
+    const res = await worker.fetch(post('/api/cards/report', { code: 'A'.repeat(24), reason: 'Fake card' }), env)
+    expect(res.status).toBe(429)
+  })
+})
+
+describe('POST /api/account/delete', () => {
+  it('requires sign-in and an explicit confirmation', async () => {
+    mockSupabase()
+    expect((await worker.fetch(post('/api/account/delete', { confirm: 'DELETE' }), baseEnv)).status).toBe(401)
+    expect((await worker.fetch(post('/api/account/delete', { confirm: 'yes' }, auth), baseEnv)).status).toBe(400)
+  })
+  it('removes Cloudinary uploads under the user folder, then the account', async () => {
+    const calls = mockSupabase({ rpc: { delete_my_account: { body: null } } })
+    const res = await worker.fetch(post('/api/account/delete', { confirm: 'DELETE' }, auth), baseEnv)
+    expect(res.status).toBe(200)
+    const cloud = calls.filter((c) => c.url.startsWith('https://api.cloudinary.com/'))
+    expect(cloud.length).toBe(5)
+    expect(cloud.every((c) => decodeURIComponent(c.url).includes('/user-1234-5678/'))).toBe(true)
+    expect(calls[calls.length - 1].url).toContain('/rpc/delete_my_account')
+  })
+  it('does not delete the account when Cloudinary clean-up fails', async () => {
+    const calls = mockSupabase({ cloudinaryOk: false })
+    const res = await worker.fetch(post('/api/account/delete', { confirm: 'DELETE' }, auth), baseEnv)
+    expect(res.status).toBe(502)
+    expect(calls.some((c) => c.url.includes('delete_my_account'))).toBe(false)
+  })
+})
+
+describe('push', () => {
+  it('reports when VAPID keys are missing', async () => {
+    mockSupabase()
+    expect((await worker.fetch(new Request('https://cctu.pages.dev/api/push/key'), baseEnv)).status).toBe(503)
+  })
+  it('serves the public key only', async () => {
+    mockSupabase()
+    const env = { ...baseEnv, VAPID_PUBLIC_KEY: 'pub-key', VAPID_PRIVATE_KEY: 'priv-key' }
+    const res = await worker.fetch(new Request('https://cctu.pages.dev/api/push/key'), env)
+    const text = await res.text()
+    expect(text).toContain('pub-key')
+    expect(text).not.toContain('priv-key')
+  })
+  it('broadcasts are admin only and links must stay inside the app', async () => {
+    const env = { ...baseEnv, VAPID_PUBLIC_KEY: 'pub-key', VAPID_PRIVATE_KEY: 'priv-key' }
+    mockSupabase({ role: 'student' })
+    expect((await worker.fetch(post('/api/push/broadcast', { title: 'Hi' }, auth), env)).status).toBe(403)
+    mockSupabase({ role: 'admin' })
+    expect((await worker.fetch(post('/api/push/broadcast', { title: 'Hi', link: 'https://evil.com' }, auth), env)).status).toBe(400)
+  })
+  it('surfaces the database rate limit on broadcasts', async () => {
+    const env = { ...baseEnv, VAPID_PUBLIC_KEY: 'pub-key', VAPID_PRIVATE_KEY: 'priv-key' }
+    mockSupabase({ role: 'admin', rpc: { admin_start_push_broadcast: { status: 400, body: { message: 'Push limit reached: at most 5 broadcasts per hour.' } } } })
+    const res = await worker.fetch(post('/api/push/broadcast', { title: 'Hi there' }, auth), env)
+    expect(res.status).toBe(429)
+    expect(((await res.json()) as { error: string }).error).toContain('Push limit')
   })
 })

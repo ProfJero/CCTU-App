@@ -1,28 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { useSettings } from '../lib/hooks'
 import { supabase, unwrap } from '../lib/supabase'
 import type { Notification } from '../lib/types'
-import { timeAgo } from '../lib/utils'
+import { haptic, timeAgo } from '../lib/utils'
+import { InstallPrompt, InstallSheetItem } from './InstallPrompt'
+import { GROUPS, isActivePath, MARKET, PRIMARY, SOCIAL, STAFF, type NavItem } from './nav'
 import { Avatar, Icon, Spinner } from './ui'
-
-const PRIMARY = [
-  { to: '/home', label: 'Home', icon: 'dashboard' },
-  { to: '/community', label: 'Community', icon: 'forum' },
-  { to: '/toolkit', label: 'Toolkit', icon: 'terminal' },
-  { to: '/hostels', label: 'Hostels', icon: 'home_work' },
-]
-const SECONDARY = [
-  { to: '/events', label: 'Events', icon: 'event' },
-  { to: '/clubs', label: 'Clubs & Societies', icon: 'groups' },
-  { to: '/documents', label: 'SRC Docs', icon: 'description' },
-  { to: '/voice', label: 'SRC Voice', icon: 'support_agent' },
-  { to: '/directory', label: 'Campus Directory', icon: 'contact_phone' },
-  { to: '/profile', label: 'My Profile & ID', icon: 'badge' },
-]
 
 export function Logo({ small }: { small?: boolean }) {
   return (
@@ -124,23 +111,243 @@ function NotificationBell() {
   )
 }
 
+/** Warm the Social Hub chunk and its first page while the finger is still on the link. */
+let socialWarm = false
+export function prefetchSocial(qc: ReturnType<typeof useQueryClient>) {
+  if (socialWarm) return
+  socialWarm = true
+  void import('../pages/community/SocialHub').then((m) => m.prefetchFeed(qc)).catch(() => { socialWarm = false })
+}
+
+function useStaffItems(): NavItem[] {
+  const { isAdmin, isSuperAdmin } = useAuth()
+  return [...(isAdmin ? [STAFF.admin] : []), ...(isSuperAdmin ? [STAFF.dev] : [])]
+}
+
+/** Phones: a bottom sheet. Tablets: a panel above the bar. Grouped, with a line on each item. */
 function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { isAdmin, isSuperAdmin, signOut } = useAuth()
+  const { signOut } = useAuth()
+  const staff = useStaffItems()
+  const qc = useQueryClient()
+  const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    panel.current?.focus()
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
   if (!open) return null
+  const groups = [...GROUPS, ...(staff.length ? [{ id: 'staff', title: 'Management', items: staff }] : [])]
   return (
-    <div className="fixed inset-0 z-[60] flex items-end bg-black/50 lg:hidden" onClick={onClose}>
-      <div className="w-full rounded-t-3xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] animate-rise" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-outline-variant" />
-        <div className="grid grid-cols-3 gap-2">
-          {[...SECONDARY, ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: 'admin_panel_settings' }] : []), ...(isSuperAdmin ? [{ to: '/dev', label: 'Developer', icon: 'monitoring' }] : [])].map((i) => (
-            <Link key={i.to} to={i.to} onClick={onClose} className="flex flex-col items-center gap-1 rounded-2xl bg-surface-container-low p-3 text-center">
-              <Icon name={i.icon} fill className="text-primary" />
-              <span className="text-[11px] font-semibold leading-tight text-primary">{i.label}</span>
-            </Link>
-          ))}
+    <div className="fixed inset-0 z-[60] flex items-end bg-black/40 sm:items-end sm:justify-end sm:bg-black/20 lg:hidden" onClick={onClose}>
+      <div
+        ref={panel}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="More"
+        onClick={(e) => e.stopPropagation()}
+        className="sheet-up max-h-[85dvh] w-full overflow-y-auto rounded-t-3xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] outline-none sm:mb-24 sm:mr-4 sm:w-[26rem] sm:rounded-3xl sm:shadow-2xl"
+      >
+        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-outline-variant sm:hidden" />
+        <div className="mb-1 flex items-center justify-between">
+          <h2 className="text-base font-extrabold text-primary">More</h2>
+          <button onClick={onClose} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full text-outline hover:bg-surface-container-low"><Icon name="close" className="text-lg" /></button>
         </div>
-        <button onClick={() => { onClose(); void signOut() }} className="btn-outline mt-3 w-full">
-          <Icon name="logout" className="text-base" /> Sign out
+        {groups.map((g) => (
+          <section key={g.id} className="mt-3">
+            <h3 className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-widest text-outline">{g.title}</h3>
+            <div className="grid grid-cols-1 gap-1.5 min-[380px]:grid-cols-2">
+              {g.items.map((i) => (
+                <Link
+                  key={i.to}
+                  to={i.to}
+                  onClick={() => { haptic(); onClose() }}
+                  onPointerEnter={i.to === SOCIAL.to ? () => prefetchSocial(qc) : undefined}
+                  className="press flex items-center gap-3 rounded-2xl bg-surface-container-low p-2.5 hover:bg-surface-container"
+                >
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-primary shadow-sm"><Icon name={i.icon} className="text-lg" /></span>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-bold leading-tight text-primary">{i.label}</span>
+                    <span className="block truncate text-[11px] leading-tight text-on-surface-variant">{i.desc}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        ))}
+        <div className="mt-4 grid gap-2 min-[380px]:grid-cols-2">
+          <InstallSheetItem onDone={onClose} />
+          <button onClick={() => { onClose(); void signOut() }} className="btn-outline w-full">
+            <Icon name="logout" className="text-base" /> Sign out
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Floating pill bar for phones and tablets. The navy pill slides to the active item. */
+function PhoneNav({ onMore, moreOpen }: { onMore: () => void; moreOpen: boolean }) {
+  const { pathname } = useLocation()
+  const qc = useQueryClient()
+  const primaryIndex = PRIMARY.findIndex((i) => isActivePath(pathname, i.to) || (i.to === SOCIAL.to && pathname.startsWith('/community')))
+  const index = moreOpen ? PRIMARY.length : primaryIndex >= 0 ? primaryIndex : PRIMARY.length
+  const slots = PRIMARY.length + 1
+  return (
+    <nav
+      aria-label="Main"
+      className="no-print fixed inset-x-3 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-md rounded-[1.75rem] border border-white/60 bg-white/85 p-1.5 shadow-[0_8px_30px_rgba(0,30,64,0.18)] backdrop-blur-lg lg:hidden"
+    >
+      <div className="relative grid h-14" style={{ gridTemplateColumns: `repeat(${slots}, minmax(0, 1fr))` }}>
+        <span
+          aria-hidden="true"
+          className="nav-pill absolute inset-y-0 left-0 rounded-[1.4rem] bg-primary-container shadow-md"
+          style={{ width: `${100 / slots}%`, transform: `translateX(${index * 100}%)` }}
+        />
+        {PRIMARY.map((i, n) => {
+          const active = n === index
+          return (
+            <Link
+              key={i.to}
+              to={i.to}
+              onClick={() => haptic()}
+              onTouchStart={i.to === SOCIAL.to ? () => prefetchSocial(qc) : undefined}
+              aria-current={active ? 'page' : undefined}
+              className={clsx('press relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-[1.4rem] transition-colors duration-200', active ? 'text-white' : 'text-on-surface-variant')}
+            >
+              <Icon key={active ? 'on' : 'off'} name={i.icon} fill={active} className={clsx('text-[1.35rem]', active && 'icon-pop text-secondary-container')} />
+              <span className="text-[10px] font-bold tracking-tight">{i.label}</span>
+            </Link>
+          )
+        })}
+        <button
+          onClick={() => { haptic(); onMore() }}
+          aria-label="More"
+          aria-expanded={moreOpen}
+          className={clsx('press relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-[1.4rem] transition-colors duration-200', index === PRIMARY.length ? 'text-white' : 'text-on-surface-variant')}
+        >
+          <Icon key={index === PRIMARY.length ? 'on' : 'off'} name="apps" className={clsx('text-[1.35rem]', index === PRIMARY.length && 'icon-pop text-secondary-container')} />
+          <span className="text-[10px] font-bold tracking-tight">More</span>
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+const COLLAPSE_KEY = 'cctu.sidebarCollapsed'
+function readCollapsed(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '{}') } catch { return {} }
+}
+
+/** Keeps an absolutely positioned indicator under the active link inside `container`. */
+function useSlidingIndicator(container: RefObject<HTMLElement | null>, deps: unknown[]) {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null)
+  useLayoutEffect(() => {
+    const el = container.current?.querySelector<HTMLElement>('[aria-current="page"]')
+    setBox(el ? { top: el.offsetTop, height: el.offsetHeight } : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps)
+  return box
+}
+
+function Sidebar() {
+  const { profile, signOut } = useAuth()
+  const { pathname } = useLocation()
+  const staff = useStaffItems()
+  const qc = useQueryClient()
+  const [collapsed, setCollapsed] = useState(readCollapsed)
+  const navRef = useRef<HTMLElement>(null)
+  const box = useSlidingIndicator(navRef, [pathname, collapsed, staff.length])
+  const toggle = (id: string) => setCollapsed((c) => {
+    const next = { ...c, [id]: !c[id] }
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(next)) } catch { /* private mode */ }
+    return next
+  })
+  const main: NavItem[] = [PRIMARY[0], SOCIAL, MARKET, PRIMARY[2], PRIMARY[3]]
+  const seen = new Set(main.map((i) => i.to))
+  const groups = [
+    ...GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => !seen.has(i.to)) })),
+    ...(staff.length ? [{ id: 'staff', title: 'Management', items: staff }] : []),
+  ]
+  const link = (i: NavItem) => {
+    const active = isActivePath(pathname, i.to)
+    return (
+      <Link
+        key={i.to}
+        to={i.to}
+        aria-current={active ? 'page' : undefined}
+        onPointerEnter={i.to === SOCIAL.to ? () => prefetchSocial(qc) : undefined}
+        className={clsx('relative z-10 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-semibold transition-colors duration-200', active ? 'text-white' : 'text-on-surface-variant hover:bg-surface-container-low hover:text-primary')}
+      >
+        <Icon name={i.icon} fill={active} className={clsx('text-lg', active && 'text-secondary-container')} />
+        {i.label}
+      </Link>
+    )
+  }
+  return (
+    <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-surface-container bg-white px-4 py-5 lg:flex">
+      <Logo />
+      <nav ref={navRef} className="relative mt-6 flex-1 space-y-0.5 overflow-y-auto pr-1" aria-label="Main">
+        {box && <span aria-hidden="true" className="side-indicator absolute left-0 right-1 top-0 rounded-xl bg-primary-container shadow-sm" style={{ transform: `translateY(${box.top}px)`, height: box.height }} />}
+        {main.map(link)}
+        {groups.map((g) => (
+          <div key={g.id} className="pt-3">
+            <button
+              onClick={() => toggle(g.id)}
+              aria-expanded={!collapsed[g.id]}
+              className="flex w-full items-center justify-between rounded-lg px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-outline hover:text-primary"
+            >
+              {g.title}
+              <Icon name={collapsed[g.id] ? 'expand_more' : 'expand_less'} className="text-xs" />
+            </button>
+            {!collapsed[g.id] && <div className="mt-0.5 space-y-0.5">{g.items.map(link)}</div>}
+          </div>
+        ))}
+      </nav>
+      <div className="mt-4 flex items-center gap-3 rounded-2xl bg-surface-container-low p-3">
+        <Avatar name={profile?.full_name} url={profile?.avatar_url} size={36} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-bold text-primary">{profile?.full_name}</p>
+          <p className="truncate text-[11px] text-on-surface-variant">{profile?.student_id ?? profile?.email}</p>
+        </div>
+        <button aria-label="Sign out" title="Sign out" onClick={() => void signOut()} className="grid h-8 w-8 place-items-center rounded-full text-outline hover:bg-white hover:text-error">
+          <Icon name="logout" className="text-lg" />
+        </button>
+      </div>
+    </aside>
+  )
+}
+
+/** Unverified students can browse; this explains what verification unlocks and where to do it. */
+function VerificationBanner() {
+  const { profile, isVerified } = useAuth()
+  const { pathname } = useLocation()
+  const [hidden, setHidden] = useState(() => {
+    try { return sessionStorage.getItem('cctu.verifyBannerHidden') === '1' } catch { return false }
+  })
+  if (!profile || isVerified || hidden || pathname === '/profile') return null
+  const rejected = profile.verification_status === 'rejected'
+  const pending = !!profile.verification_requested_at && !rejected
+  return (
+    <div className="border-b border-secondary-container/40 bg-secondary-fixed/50 px-4 py-2.5 text-xs text-on-secondary-container">
+      <div className="mx-auto flex max-w-6xl items-start gap-2">
+        <Icon name={rejected ? 'error' : 'verified_user'} className="mt-0.5 text-base" />
+        <p className="flex-1">
+          {rejected
+            ? <>Your verification was not approved{profile.verification_note ? `: ${profile.verification_note}` : '.'} </>
+            : pending
+              ? <>Your verification is with the SRC. You can browse while you wait. </>
+              : <>Verify your student account to post, comment, sell, book hostels and use your SRC card. Sign up with your @cctu.edu.gh email for instant verification, or upload your student ID. </>}
+          <Link to="/profile#verification" className="font-bold underline">{pending ? 'View status' : 'Get verified'}</Link>
+        </p>
+        <button
+          aria-label="Hide for now"
+          onClick={() => { setHidden(true); try { sessionStorage.setItem('cctu.verifyBannerHidden', '1') } catch { /* ignore */ } }}
+          className="grid h-6 w-6 place-items-center rounded-full hover:bg-white/50"
+        >
+          <Icon name="close" className="text-sm" />
         </button>
       </div>
     </div>
@@ -148,48 +355,19 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 
 export function AppShell() {
-  const { profile, isAdmin, isSuperAdmin, signOut } = useAuth()
+  const { profile } = useAuth()
   const settings = useSettings()
   const [more, setMore] = useState(false)
+  const { pathname } = useLocation()
+  useEffect(() => setMore(false), [pathname])
 
   const maintenance = settings.data?.maintenance
   return (
     <div className="min-h-dvh lg:pl-64">
-      {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-surface-container bg-white px-4 py-5 lg:flex">
-        <Logo />
-        <nav className="mt-8 flex-1 space-y-1 overflow-y-auto" aria-label="Main">
-          {[...PRIMARY, ...SECONDARY].map((i) => (
-            <NavLink key={i.to} to={i.to} className={({ isActive }) => clsx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition', isActive ? 'bg-primary-container text-white' : 'text-on-surface-variant hover:bg-surface-container-low hover:text-primary')}>
-              {({ isActive }) => (<><Icon name={i.icon} fill={isActive} className="text-xl" />{i.label}</>)}
-            </NavLink>
-          ))}
-          {(isAdmin || isSuperAdmin) && <div className="px-3 pb-1 pt-4 text-[10px] font-bold uppercase tracking-widest text-outline">Management</div>}
-          {isAdmin && (
-            <NavLink to="/admin" className={({ isActive }) => clsx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold', isActive ? 'bg-secondary-container text-primary' : 'text-on-surface-variant hover:bg-surface-container-low')}>
-              <Icon name="admin_panel_settings" className="text-xl" /> Admin panel
-            </NavLink>
-          )}
-          {isSuperAdmin && (
-            <NavLink to="/dev" className={({ isActive }) => clsx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold', isActive ? 'bg-secondary-container text-primary' : 'text-on-surface-variant hover:bg-surface-container-low')}>
-              <Icon name="monitoring" className="text-xl" /> Developer
-            </NavLink>
-          )}
-        </nav>
-        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-surface-container-low p-3">
-          <Avatar name={profile?.full_name} url={profile?.avatar_url} size={36} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold text-primary">{profile?.full_name}</p>
-            <p className="truncate text-[11px] text-on-surface-variant">{profile?.student_id ?? profile?.email}</p>
-          </div>
-          <button aria-label="Sign out" title="Sign out" onClick={() => void signOut()} className="grid h-8 w-8 place-items-center rounded-full text-outline hover:bg-white hover:text-error">
-            <Icon name="logout" className="text-lg" />
-          </button>
-        </div>
-      </aside>
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:shadow">Skip to content</a>
+      <Sidebar />
 
-      {/* Top app bar */}
-      <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-surface-container bg-white/95 px-4 backdrop-blur md:h-16 md:px-6">
+      <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-surface-container bg-white/90 px-4 backdrop-blur md:h-16 md:px-6">
         <div className="lg:hidden"><Logo small /></div>
         <div className="hidden text-sm font-semibold text-on-surface-variant lg:block">Cape Coast Technical University · Students’ Representative Council</div>
         <div className="flex items-center gap-1">
@@ -210,31 +388,18 @@ export function AppShell() {
           Your account is suspended. You can browse, but posting is disabled. Contact the SRC Secretariat.
         </div>
       )}
+      {!profile?.is_suspended && <VerificationBanner />}
 
-      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-6 md:pt-6 lg:pb-12">
-        <Outlet />
+      {/* Bottom padding keeps the floating bar and the + button clear of the last card. */}
+      <main id="main" className="mx-auto max-w-6xl px-4 pb-[calc(9rem+env(safe-area-inset-bottom))] pt-5 md:px-6 md:pt-6 lg:pb-12">
+        <div key={pathname} className="page-enter">
+          <Outlet />
+        </div>
       </main>
 
-      {/* Bottom navigation (mobile & tablet) */}
-      <nav aria-label="Main" className="no-print fixed bottom-0 left-0 z-50 flex h-16 w-full items-stretch justify-around border-t border-outline-variant bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_12px_rgba(0,0,0,0.03)] backdrop-blur-md lg:hidden">
-        {PRIMARY.map((i) => (
-          <NavLink key={i.to} to={i.to} className={({ isActive }) => clsx('flex flex-1 flex-col items-center justify-center transition-colors', isActive ? 'text-primary' : 'text-on-surface-variant')}>
-            {({ isActive }) => (
-              <>
-                <Icon name={i.icon} fill={isActive} />
-                <span className="text-[10px] font-bold uppercase tracking-tight">{i.label}</span>
-                <span className={clsx('mt-0.5 h-1 w-1 rounded-full', isActive ? 'bg-secondary-fixed-dim' : 'bg-transparent')} />
-              </>
-            )}
-          </NavLink>
-        ))}
-        <button onClick={() => setMore(true)} className="flex flex-1 flex-col items-center justify-center text-on-surface-variant" aria-label="More">
-          <Icon name="apps" />
-          <span className="text-[10px] font-bold uppercase tracking-tight">More</span>
-          <span className="mt-0.5 h-1 w-1" />
-        </button>
-      </nav>
+      <PhoneNav onMore={() => setMore((m) => !m)} moreOpen={more} />
       <MoreSheet open={more} onClose={() => setMore(false)} />
+      <InstallPrompt />
     </div>
   )
 }
