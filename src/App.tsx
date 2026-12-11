@@ -34,6 +34,7 @@ const Guidelines = lazy(() => import('./pages/Campus').then((m) => ({ default: m
 const NotFound = lazy(() => import('./pages/Campus').then((m) => ({ default: m.NotFoundPage })))
 const Admin = lazy(() => import('./admin/AdminPage'))
 const Dev = lazy(() => import('./dev/DevDashboard'))
+const Connect = lazy(() => import('./pages/Connect'))
 
 const PAGE_METRICS: Record<string, string> = {
   toolkit: 'page_toolkit', hostels: 'page_hostels', documents: 'page_documents', events: 'page_events',
@@ -167,6 +168,7 @@ export default function App() {
                 <Route path="/directory" element={<Directory />} />
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/settings" element={<Settings />} />
+                <Route path="/connect" element={<Connect />} />
                 <Route element={<RequireRole role="admin" />}>
                   <Route path="/admin" element={<Admin />} />
                 </Route>

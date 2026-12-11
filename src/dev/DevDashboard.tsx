@@ -1,11 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { useMemo, useState } from 'react'
-import { Badge, ChipRow, ErrorState, Icon, PageHeader, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
+import { useMemo, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { ConsoleLayout, type ConsoleGroup } from '../components/Console'
+import { previewFestive } from '../components/Festive'
+import { Badge, ChipRow, EmptyState, ErrorState, Icon, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
+import { activeTheme, FESTIVE_THEMES, festiveConfig, isDue, nextStart, type FestiveConfig, type FestiveTheme } from '../lib/festive'
 import { api } from '../lib/api'
 import type { Settings } from '../lib/hooks'
 import { friendlyError, supabase, unwrap } from '../lib/supabase'
-import { isoDay, timeAgo } from '../lib/utils'
+import { formatDate, isoDay, timeAgo } from '../lib/utils'
 
 interface DevOverview {
   db_size_bytes: number; db_limit_bytes: number; auth_users: number; active_7d: number; active_30d: number; mau_limit: number
@@ -14,7 +18,7 @@ interface DevOverview {
   cron: { job: string; schedule: string; last_status: string | null; last_run: string | null }[]
 }
 
-const mb = (b: number) => (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 2 : 1) + ' MB'
+const mb = (b: number) => (b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(1) + ' GB' : (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 2 : 1) + ' MB')
 
 /** Status follows a fixed threshold scale and always carries an icon + label (never colour alone). */
 function level(pct: number) {
@@ -27,7 +31,7 @@ function Meter({ label, used, limit, fmt, note }: { label: string; used: number;
   const pct = limit ? Math.min(100, (used / limit) * 100) : 0
   const s = level(pct)
   return (
-    <div className="card p-4">
+    <div className="rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm">
       <div className="flex items-center justify-between text-xs"><span className="font-bold text-on-surface-variant">{label}</span><span className={clsx('flex items-center gap-1 font-bold', s.text)}><Icon name={s.icon} className="text-sm" />{s.label}</span></div>
       <p className="mt-1 text-2xl font-black text-primary">{fmt(used)} <span className="text-xs font-normal text-outline">of {fmt(limit)}</span></p>
       <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-container-low" role="meter" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
@@ -38,81 +42,160 @@ function Meter({ label, used, limit, fmt, note }: { label: string; used: number;
   )
 }
 
+const SECTIONS: ConsoleGroup[] = [
+  { title: 'Monitor', items: [
+    { key: 'overview', label: 'Health & limits', icon: 'speed' },
+    { key: 'activity', label: 'Activity', icon: 'bar_chart' },
+    { key: 'jobs', label: 'Scheduled jobs', icon: 'schedule' },
+    { key: 'database', label: 'Database tables', icon: 'dns' },
+    { key: 'errors', label: 'Client errors', icon: 'bug_report' },
+  ] },
+  { title: 'Configure', items: [
+    { key: 'festive', label: 'Festive themes', icon: 'celebration' },
+    { key: 'settings', label: 'Platform settings', icon: 'tune' },
+  ] },
+]
+
 export default function DevDashboard() {
   const qc = useQueryClient()
+  const [params, setParams] = useSearchParams()
+  const section = params.get('section') ?? 'overview'
   const dev = useQuery({ queryKey: ['dev', 'overview'], staleTime: 60_000, queryFn: async () => unwrap(await supabase.rpc('dev_overview')) as DevOverview })
+  const errors = dev.data?.errors_24h ?? 0
+  const groups = SECTIONS.map((g) => ({ ...g, items: g.items.map((i) => (i.key === 'errors' ? { ...i, badge: errors } : i)) }))
+  const known = SECTIONS.some((g) => g.items.some((i) => i.key === section))
+  const key = known ? section : 'overview'
+  return (
+    <ConsoleLayout
+      label="Platform operations"
+      title="Developer Dashboard"
+      subtitle="Platform health, free-tier usage, activity, runtime errors and configuration."
+      icon="monitoring"
+      groups={groups}
+      active={key}
+      onSelect={(k) => setParams({ section: k })}
+      actions={<button type="button" className="btn-outline !py-2 text-xs" onClick={() => qc.invalidateQueries({ queryKey: ['dev'] })}><Icon name="refresh" className="text-sm" /> Refresh</button>}
+    >
+      {key === 'overview' ? <HealthSection dev={dev} />
+        : key === 'activity' ? <ActivityChart />
+        : key === 'jobs' ? <JobsSection dev={dev} />
+        : key === 'database' ? <TablesSection dev={dev} />
+        : key === 'errors' ? <ErrorLog />
+        : key === 'festive' ? <FestiveSection />
+        : <SettingsEditor />}
+    </ConsoleLayout>
+  )
+}
+
+type DevQuery = ReturnType<typeof useQuery<DevOverview>>
+
+function HealthSection({ dev }: { dev: DevQuery }) {
   const health = useQuery({ queryKey: ['dev', 'health'], staleTime: 60_000, retry: 0, queryFn: api.health })
   const usage = useQuery({ queryKey: ['dev', 'usage'], staleTime: 5 * 60_000, retry: 0, queryFn: api.devUsage })
   const cld = usage.data?.cloudinary as Record<string, any> | undefined
-
   return (
-    <div className="mx-auto max-w-7xl">
-      <PageHeader icon="monitoring" title="Developer Dashboard" subtitle="Platform health, free-tier usage, activity and runtime errors.">
-        <button className="mt-3 rounded-xl bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20" onClick={() => qc.invalidateQueries({ queryKey: ['dev'] })}><Icon name="refresh" className="align-middle text-base" /> Refresh</button>
-      </PageHeader>
-
-      <section className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatusTile label="Database (Supabase)" pending={dev.isLoading} ok={!dev.error && !!dev.data} detail={dev.data ? `PG ${dev.data.pg_version} • ${dev.data.connections} connections` : dev.isLoading ? 'checking…' : 'unreachable'} />
-        <StatusTile label="API Worker" pending={health.isLoading} ok={!!health.data?.ok} detail={health.data?.version ? `v${health.data.version} • ${health.data.supabase_latency_ms} ms to auth` : health.isLoading ? 'checking…' : 'unreachable'} />
-        <StatusTile label="Media (Cloudinary)" pending={usage.isLoading} warnOnly={!usage.data?.cloudinary_configured} ok={!!usage.data?.cloudinary_configured && !usage.data?.cloudinary_error} detail={usage.data ? (usage.data.cloudinary_configured ? (usage.data.cloudinary_error as string) ?? `plan: ${cld?.plan ?? '—'}` : 'secrets not set on cctu-api') : 'unavailable'} />
-        <StatusTile label="Client errors (24h)" ok={(dev.data?.errors_24h ?? 0) === 0} detail={`${dev.data?.errors_24h ?? '—'} reported`} warnOnly />
+    <div className="space-y-6">
+      <section>
+        <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-outline">Services</h3>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatusTile label="Database (Supabase)" icon="database" pending={dev.isLoading} ok={!dev.error && !!dev.data} detail={dev.data ? `PG ${dev.data.pg_version} • ${dev.data.connections} connections` : dev.isLoading ? 'Checking…' : 'Unreachable'} />
+          <StatusTile label="API Worker" icon="dns" pending={health.isLoading} ok={!!health.data?.ok} detail={health.data?.version ? `v${health.data.version} • ${health.data.supabase_latency_ms} ms to auth` : health.isLoading ? 'Checking…' : 'Unreachable'} />
+          <StatusTile label="Media (Cloudinary)" icon="image" pending={usage.isLoading} warnOnly={!usage.data?.cloudinary_configured} ok={!!usage.data?.cloudinary_configured && !usage.data?.cloudinary_error} detail={usage.data ? (usage.data.cloudinary_configured ? (usage.data.cloudinary_error as string) ?? `Plan: ${cld?.plan ?? '—'}` : 'Secrets not set on cctu-api') : usage.isLoading ? 'Checking…' : 'Unavailable'} />
+          <StatusTile label="Push notifications" icon="notifications" pending={health.isLoading} warnOnly ok={!!health.data?.push_configured} detail={health.data ? (health.data.push_configured ? 'VAPID keys configured' : 'VAPID secrets missing') : 'Checking…'} />
+        </div>
       </section>
-
-      <h2 className="section-title mb-3"><Icon name="data_usage" /> Free-tier limits</h2>
-      {dev.isLoading && <Skeleton className="h-28" />}
-      {dev.error && <ErrorState error={dev.error} retry={() => dev.refetch()} />}
+      <section>
+        <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-outline">Free-tier limits</h3>
+        {dev.isLoading && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-32" />)}</div>}
+        {dev.error && <ErrorState error={dev.error} retry={() => dev.refetch()} />}
+        {dev.data && (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Meter label="Database size" used={dev.data.db_size_bytes} limit={dev.data.db_limit_bytes} fmt={mb} note="Supabase free: 500 MB" />
+            <Meter label="Monthly active users" used={dev.data.active_30d} limit={dev.data.mau_limit} fmt={(n) => n.toLocaleString()} note={`${dev.data.active_7d} active this week`} />
+            {cld?.credits ? <Meter label="Cloudinary credits" used={cld.credits.usage ?? 0} limit={cld.credits.limit ?? 25} fmt={(n) => n.toFixed(2)} note="Monthly, free: 25" />
+              : <InfoTile title="Cloudinary credits">Add the Cloudinary secrets to the <b>cctu-api</b> Worker to see media usage.</InfoTile>}
+            {cld?.storage ? <Meter label="Cloudinary storage" used={cld.storage.usage ?? 0} limit={(cld.credits?.limit ?? 25) * 1024 ** 3} fmt={mb} note={`${cld.resources ?? 0} files`} />
+              : <InfoTile title="Cloudinary storage">Not available yet.</InfoTile>}
+          </div>
+        )}
+      </section>
       {dev.data && (
-        <section className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Meter label="Database size" used={dev.data.db_size_bytes} limit={dev.data.db_limit_bytes} fmt={mb} note="Supabase free: 500 MB" />
-          <Meter label="Monthly active users" used={dev.data.active_30d} limit={dev.data.mau_limit} fmt={(n) => n.toLocaleString()} note={`${dev.data.active_7d} active this week`} />
-          {cld?.credits ? <Meter label="Cloudinary credits" used={cld.credits.usage ?? 0} limit={cld.credits.limit ?? 25} fmt={(n) => n.toFixed(2)} note="monthly, free: 25" />
-            : <div className="card p-4 text-xs text-on-surface-variant"><p className="font-bold">Cloudinary credits</p><p className="mt-2">Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET as secrets on the <b>cctu-api</b> Worker to see media usage.</p></div>}
-          {cld?.storage ? <Meter label="Cloudinary storage" used={cld.storage.usage ?? 0} limit={(cld.credits?.limit ?? 25) * 1024 ** 3} fmt={mb} note={`${cld.resources ?? 0} files`} />
-            : <div className="card p-4 text-xs text-on-surface-variant"><p className="font-bold">Users</p><p className="mt-1 text-2xl font-black text-primary">{dev.data.auth_users}</p><p>{Object.entries(dev.data.roles ?? {}).map(([r, n]) => `${n} ${r.replace('_', ' ')}`).join(' • ')}{dev.data.suspended ? ` • ${dev.data.suspended} suspended` : ''}</p></div>}
+        <section>
+          <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-outline">People</h3>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <Figure label="Accounts" value={dev.data.auth_users} />
+            <Figure label="Active in 7 days" value={dev.data.active_7d} />
+            <Figure label="Active in 30 days" value={dev.data.active_30d} />
+            <Figure label="Suspended" value={dev.data.suspended} />
+          </div>
+          <p className="mt-2 text-xs text-on-surface-variant">{Object.entries(dev.data.roles ?? {}).map(([r, n]) => `${n} ${r.replace('_', ' ')}`).join(' • ')}</p>
         </section>
       )}
-
-      <div className="mb-6 grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <ActivityChart />
-        <section className="card p-5">
-          <h2 className="section-title mb-3"><Icon name="schedule" /> Scheduled jobs</h2>
-          {dev.data?.cron.length === 0 && <p className="text-sm text-outline">No jobs</p>}
-          {dev.data?.cron.map((j) => (
-            <div key={j.job} className="flex items-center justify-between gap-2 border-b border-outline-variant/30 py-2 text-sm last:border-0">
-              <div><p className="font-semibold">{j.job}</p><p className="font-mono text-[10px] text-outline">{j.schedule} (UTC)</p></div>
-              <div className="text-right text-[11px]">
-                {j.last_status ? <Badge tone={j.last_status === 'succeeded' ? 'green' : 'red'}>{j.last_status}</Badge> : <Badge tone="grey">not run yet</Badge>}
-                {j.last_run && <p className="text-outline">{timeAgo(j.last_run)}</p>}
-              </div>
-            </div>
-          ))}
-          <p className="mt-3 text-[11px] text-outline">Retention job prunes old notifications, errors, stats and resolved items daily so the database stays small.</p>
-        </section>
-      </div>
-
-      <div className="mb-6 grid gap-5 xl:grid-cols-2">
-        <section className="card overflow-x-auto p-5">
-          <h2 className="section-title mb-3"><Icon name="table_chart" /> Tables</h2>
-          <table className="w-full text-left text-xs">
-            <thead><tr className="text-[10px] uppercase text-outline"><th className="pb-2">Table</th><th className="pb-2 text-right">Rows (est.)</th><th className="pb-2 text-right">Size</th></tr></thead>
-            <tbody>{dev.data?.tables.map((t) => <tr key={t.name} className="border-t border-outline-variant/30"><td className="py-1.5 font-mono">{t.name}</td><td className="py-1.5 text-right tabular-nums">{t.rows.toLocaleString()}</td><td className="py-1.5 text-right tabular-nums">{mb(t.bytes)}</td></tr>)}</tbody>
-          </table>
-        </section>
-        <ErrorLog />
-      </div>
-
-      <SettingsEditor />
     </div>
   )
 }
 
-function StatusTile({ label, ok, detail, warnOnly, pending }: { label: string; ok: boolean; detail: string; warnOnly?: boolean; pending?: boolean }) {
+function Figure({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm">
+      <p className="text-xs font-bold text-on-surface-variant">{label}</p>
+      <p className="mt-1 text-2xl font-black tabular-nums text-primary">{value.toLocaleString()}</p>
+    </div>
+  )
+}
+
+function InfoTile({ title, children }: { title: string; children: ReactNode }) {
+  return <div className="rounded-2xl border border-dashed border-outline-variant bg-white/60 p-4 text-xs text-on-surface-variant"><p className="font-bold text-primary">{title}</p><p className="mt-2">{children}</p></div>
+}
+
+function JobsSection({ dev }: { dev: DevQuery }) {
+  if (dev.isLoading) return <Skeleton className="h-40" />
+  if (dev.error) return <ErrorState error={dev.error} retry={() => dev.refetch()} />
+  return (
+    <section className="rounded-2xl border border-outline-variant/50 bg-white shadow-sm">
+      {dev.data?.cron.length === 0 && <p className="p-5 text-sm text-outline">No scheduled jobs.</p>}
+      <ul className="divide-y divide-outline-variant/40">
+        {dev.data?.cron.map((j) => (
+          <li key={j.job} className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="font-semibold text-primary">{j.job}</p>
+              <p className="font-mono text-[11px] text-outline">{j.schedule} (UTC)</p>
+            </div>
+            <div className="flex items-center gap-2 text-[11px]">
+              {j.last_run && <span className="text-outline">{timeAgo(j.last_run)}</span>}
+              {j.last_status ? <Badge tone={j.last_status === 'succeeded' ? 'green' : 'red'}>{j.last_status}</Badge> : <Badge tone="grey">not run yet</Badge>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="border-t border-outline-variant/40 p-4 text-xs text-on-surface-variant">The retention job prunes old notifications, errors, stats and resolved items daily so the database stays small. Push notifications are sent by the API Worker every 2 minutes.</p>
+    </section>
+  )
+}
+
+function TablesSection({ dev }: { dev: DevQuery }) {
+  if (dev.isLoading) return <Skeleton className="h-60" />
+  if (dev.error) return <ErrorState error={dev.error} retry={() => dev.refetch()} />
+  const tables = dev.data?.tables ?? []
+  return (
+    <section className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-white shadow-sm">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[320px] text-left text-xs">
+          <thead><tr className="bg-surface-container-low/60 text-[10px] uppercase tracking-wider text-outline"><th className="px-4 py-2.5">Table</th><th className="px-4 py-2.5 text-right">Rows (est.)</th><th className="px-4 py-2.5 text-right">Size</th></tr></thead>
+          <tbody>{tables.map((t) => <tr key={t.name} className="border-t border-outline-variant/30"><td className="px-4 py-2 font-mono">{t.name}</td><td className="px-4 py-2 text-right tabular-nums">{t.rows.toLocaleString()}</td><td className="px-4 py-2 text-right tabular-nums">{mb(t.bytes)}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function StatusTile({ label, icon, ok, detail, warnOnly, pending }: { label: string; icon: string; ok: boolean; detail: string; warnOnly?: boolean; pending?: boolean }) {
   const s = pending ? { icon: 'hourglass_empty', text: 'Checking…', cls: 'text-outline' } : ok ? { icon: 'check_circle', text: 'Operational', cls: 'text-[#15803d]' } : warnOnly ? { icon: 'warning', text: 'Attention', cls: 'text-[#b45309]' } : { icon: 'error', text: 'Problem', cls: 'text-error' }
   return (
-    <div className="card p-4">
-      <p className="text-xs font-bold text-on-surface-variant">{label}</p>
-      <p className={clsx('mt-1 flex items-center gap-1 text-lg font-black', s.cls)}><Icon name={s.icon} fill />{s.text}</p>
-      <p className="truncate text-[11px] text-outline" title={detail}>{detail}</p>
+    <div className="rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm">
+      <p className="flex items-center gap-2 text-xs font-bold text-on-surface-variant"><Icon name={icon} className="text-outline" /> {label}</p>
+      <p className={clsx('mt-2 flex items-center gap-1.5 text-base font-extrabold', s.cls)}><Icon name={s.icon} fill />{s.text}</p>
+      <p className="mt-0.5 truncate text-[11px] text-outline" title={detail}>{detail}</p>
     </div>
   )
 }
@@ -152,12 +235,12 @@ function ActivityChart() {
   const label = METRICS.find((m) => m.value === metric)?.label
 
   return (
-    <section className="card p-5">
+    <section className="min-w-0 rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="section-title"><Icon name="bar_chart" /> Daily activity</h2>
+        <h3 className="text-sm font-bold text-primary">Daily activity</h3>
         <div className="flex gap-1">
           {['7', '30', '90'].map((d) => <button key={d} onClick={() => setDays(d)} className={clsx('chip !py-1 text-xs', days === d && 'chip-active')}>{d}d</button>)}
-          <button onClick={() => setTable(!table)} className={clsx('chip !py-1 text-xs', table && 'chip-active')} aria-pressed={table}><Icon name="table_rows" className="text-sm" /></button>
+          <button onClick={() => setTable(!table)} className={clsx('chip !py-1 text-xs', table && 'chip-active')} aria-pressed={table} aria-label="Show as table"><Icon name="table_rows" className="text-sm" /></button>
         </div>
       </div>
       <div className="mb-3"><ChipRow value={metric} onChange={setMetric} options={METRICS} /></div>
@@ -212,13 +295,15 @@ function ErrorLog() {
     void qc.invalidateQueries({ queryKey: ['dev'] })
   }
   return (
-    <section className="card p-5">
-      <div className="mb-3 flex items-center justify-between"><h2 className="section-title"><Icon name="bug_report" /> Client errors</h2>{!!q.data?.length && <button className="btn-ghost text-xs" onClick={clear}>Clear all</button>}</div>
-      {q.data?.length === 0 && <p className="text-sm text-outline">No errors logged. 🎉</p>}
-      <div className="max-h-80 space-y-2 overflow-y-auto">
+    <section className="rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm sm:p-5">
+      <div className="mb-3 flex items-center justify-between gap-2"><p className="text-sm text-on-surface-variant">Latest 50 errors reported by browsers.</p>{!!q.data?.length && <button className="btn-ghost text-xs text-error" onClick={clear}><Icon name="delete" className="text-xs" /> Clear all</button>}</div>
+      {q.isLoading && <Skeleton className="h-24" />}
+      {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
+      {q.data?.length === 0 && <EmptyState icon="check_circle" title="No errors logged">Errors from students’ browsers show up here.</EmptyState>}
+      <div className="space-y-2">
         {q.data?.map((e) => (
           <details key={e.id} className="rounded-lg bg-surface-container-low p-2 text-xs">
-            <summary className="cursor-pointer"><b className="text-error">{e.message.slice(0, 140)}</b> <span className="text-outline">• {timeAgo(e.created_at)} • {e.url}</span></summary>
+            <summary className="cursor-pointer break-words"><b className="text-error">{e.message.slice(0, 140)}</b> <span className="break-all text-outline">• {timeAgo(e.created_at)} • {e.url}</span></summary>
             <pre className="mt-2 whitespace-pre-wrap break-all text-[10px] text-on-surface-variant">{e.stack}{'\n'}{e.user_agent}</pre>
           </details>
         ))}
@@ -261,27 +346,27 @@ function SettingsEditor() {
   }
 
   return (
-    <section className="card p-5">
-      <div className="mb-4 flex items-center justify-between"><h2 className="section-title"><Icon name="tune" /> Platform settings</h2><button className="btn-navy" onClick={save} disabled={busy || (!draft && gpa === null)}>{busy ? <Spinner className="h-4 w-4" /> : 'Save changes'}</button></div>
-      <div className="grid gap-5 lg:grid-cols-2">
+    <section className="rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm sm:p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-on-surface-variant">Changes apply to everyone within about 10 minutes.</p><button className="btn-navy" onClick={save} disabled={busy || (!draft && gpa === null)}>{busy ? <Spinner className="h-4 w-4" /> : 'Save changes'}</button></div>
+      <div className="grid gap-5 xl:grid-cols-2">
         <div className="space-y-3">
           <Toggle label="Maintenance mode (shows a banner; students can still read)" on={!!s.maintenance?.enabled} set={(v) => set({ maintenance: { message: s.maintenance?.message ?? '', enabled: v } })} />
           <input className="input" aria-label="Maintenance message" value={s.maintenance?.message ?? ''} onChange={(e) => set({ maintenance: { enabled: !!s.maintenance?.enabled, message: e.target.value } })} />
           <Toggle label="Home banner" on={!!s.banner?.enabled} set={(v) => set({ banner: { title: s.banner?.title ?? '', subtitle: s.banner?.subtitle ?? '', enabled: v } })} />
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             <input className="input" aria-label="Banner title" value={s.banner?.title ?? ''} onChange={(e) => set({ banner: { ...s.banner!, title: e.target.value } })} />
             <input className="input" aria-label="Banner subtitle" value={s.banner?.subtitle ?? ''} onChange={(e) => set({ banner: { ...s.banner!, subtitle: e.target.value } })} />
           </div>
           <label className="label" htmlFor="s-portal">Student portal URL</label>
           <input id="s-portal" className="input" value={s.student_portal_url ?? ''} onChange={(e) => set({ student_portal_url: e.target.value })} />
           <p className="label">SRC support contact</p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid gap-2 sm:grid-cols-3">
             {(['email', 'phone', 'whatsapp'] as const).map((k) => <input key={k} className="input" aria-label={`Support ${k}`} placeholder={k} value={s.support_contact?.[k] ?? ''} onChange={(e) => set({ support_contact: { email: '', phone: '', whatsapp: '', ...s.support_contact, [k]: e.target.value } })} />)}
           </div>
         </div>
         <div className="space-y-3">
           <p className="label">Feature switches</p>
-          {Object.entries(s.features ?? {}).map(([k, v]) => <Toggle key={k} label={k.replace('_', ' ')} on={v} set={(x) => set({ features: { ...s.features, [k]: x } })} />)}
+          {Object.entries({ ...FEATURE_DEFAULTS, ...s.features }).map(([k, v]) => <Toggle key={k} label={FEATURE_LABELS[k] ?? k.replace(/_/g, ' ')} on={v} set={(x) => set({ features: { ...s.features, [k]: x } })} />)}
           <label className="label" htmlFor="s-gpa">GPA grading scale (JSON)</label>
           <textarea id="s-gpa" className="input h-40 font-mono text-[11px]" spellCheck={false} value={gpa ?? JSON.stringify(s.gpa_scale ?? [], null, 1)} onChange={(e) => setGpa(e.target.value)} />
         </div>
@@ -290,11 +375,121 @@ function SettingsEditor() {
   )
 }
 
-function Toggle({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) {
+const FEATURE_DEFAULTS: Record<string, boolean> = { clubs: true, social: true, lost_found: true, marketplace: true, hostel_booking: true, data_sms: true }
+const FEATURE_LABELS: Record<string, string> = { clubs: 'Clubs', social: 'Social Hub', lost_found: 'Lost & Found', marketplace: 'Marketplace', hostel_booking: 'Hostel booking', data_sms: 'Data & SMS (ProfJero Connect)' }
+
+function Toggle({ label, on, set, hint }: { label: string; on: boolean; set: (v: boolean) => void; hint?: string }) {
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-surface-container-low p-3 text-sm capitalize">
-      {label}
-      <input type="checkbox" className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-outline-variant transition before:block before:h-4 before:w-4 before:translate-x-0.5 before:rounded-full before:bg-white before:transition checked:bg-primary checked:before:translate-x-[18px]" checked={on} onChange={(e) => set(e.target.checked)} />
+    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-surface-container-low p-3 text-sm">
+      <span className="min-w-0"><span className="font-semibold text-primary">{label}</span>{hint && <span className="block text-[11px] text-on-surface-variant">{hint}</span>}</span>
+      <span className="relative inline-flex shrink-0">
+        <input type="checkbox" role="switch" className="peer sr-only" checked={on} onChange={(e) => set(e.target.checked)} />
+        <span className="h-6 w-11 rounded-full bg-outline-variant transition peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-secondary-container" />
+        <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
+      </span>
     </label>
+  )
+}
+
+// ---------------------------------------------------------------- festive
+function FestiveSection() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const q = useQuery({
+    queryKey: ['dev', 'festive'],
+    staleTime: 60_000,
+    queryFn: async () => (unwrap(await supabase.from('app_settings').select('value').eq('key', 'festive').maybeSingle()) as { value: unknown } | null)?.value ?? null,
+  })
+  const [draft, setDraft] = useState<FestiveConfig | null>(null)
+  const [busy, setBusy] = useState(false)
+  if (q.isLoading) return <Skeleton className="h-60" />
+  if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
+  const cfg = draft ?? festiveConfig(q.data)
+  const set = (p: Partial<FestiveConfig>) => setDraft({ ...cfg, ...p })
+  const now = new Date()
+  const live = activeTheme(now, cfg)
+  const upcoming = FESTIVE_THEMES
+    .filter((t) => !cfg.disabled.includes(t.id))
+    .map((t) => ({ t, at: nextStart(t, now, cfg) }))
+    .filter((x): x is { t: FestiveTheme; at: Date } => !!x.at && x.at > now)
+    .sort((a, b) => a.at.getTime() - b.at.getTime())[0]
+
+  async function save() {
+    for (const t of FESTIVE_THEMES.filter((x) => x.manualDates)) {
+      const r = cfg.dates[t.id]
+      if (r && (r.start || r.end) && (!r.start || !r.end || r.end < r.start)) return toast(`${t.name}: set a start and an end date (end on or after start)`, true)
+    }
+    setBusy(true)
+    const { error } = await supabase.from('app_settings').upsert({ key: 'festive', value: cfg, is_public: true })
+    setBusy(false)
+    if (error) return toast(friendlyError(error), true)
+    toast('Festive settings saved')
+    setDraft(null)
+    void qc.invalidateQueries({ queryKey: ['settings'] })
+    void qc.invalidateQueries({ queryKey: ['dev', 'festive'] })
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm">
+        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-inner" style={{ background: live?.ribbon ?? '#c3c6cf' }}><Icon name={live?.icon ?? 'celebration'} /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-outline">Showing now</p>
+          <p className="font-bold text-primary">{live ? `${live.name}${cfg.force ? ' (switched on by hand)' : ''}` : 'No theme'}</p>
+          <p className="text-xs text-on-surface-variant">{upcoming ? `Next: ${upcoming.t.name} on ${formatDate(upcoming.at, { day: 'numeric', month: 'short', year: 'numeric' })}` : 'No upcoming themes'}</p>
+        </div>
+        <button className="btn-navy" onClick={save} disabled={busy || !draft}>{busy ? <Spinner className="h-4 w-4" /> : 'Save changes'}</button>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-2">
+        <Toggle label="Turn themes on when they are due" hint="Each theme switches itself on and off on its dates." on={cfg.auto} set={(v) => set({ auto: v })} />
+        <Toggle label="Falling decorations" hint="A short shower once per visit. Never shown to people who prefer reduced motion." on={cfg.particles} set={(v) => set({ particles: v })} />
+      </div>
+      <div className="rounded-xl bg-surface-container-low p-3">
+        <label className="label" htmlFor="festive-force">Show a theme to everyone now</label>
+        <select id="festive-force" className="input" value={cfg.force ?? ''} onChange={(e) => set({ force: e.target.value || null })}>
+          <option value="">No, follow the calendar</option>
+          {FESTIVE_THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </div>
+
+      <ul className="space-y-2">
+        {FESTIVE_THEMES.map((t) => {
+          const on = !cfg.disabled.includes(t.id)
+          const due = isDue(t, now, cfg)
+          const at = nextStart(t, now, cfg)
+          const dates = cfg.dates[t.id] ?? { start: '', end: '' }
+          return (
+            <li key={t.id} className="rounded-2xl border border-outline-variant/50 bg-white p-3 shadow-sm sm:p-4">
+              <div className="flex items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl" style={{ background: t.ribbon, color: t.ink }}><Icon name={t.icon} className="text-sm" /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-2 font-bold text-primary">{t.name} {due && <Badge tone="green">due now</Badge>}</p>
+                  <p className="text-xs text-on-surface-variant">{t.when}{at && !due ? ` • next ${formatDate(at, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}</p>
+                  <button type="button" className="mt-1.5 inline-flex items-center gap-1 rounded-lg text-xs font-bold text-secondary hover:underline sm:hidden" onClick={() => previewFestive(t.id)}><Icon name="visibility" className="text-xs" /> Preview</button>
+                </div>
+                <button type="button" className="btn-ghost hidden !px-3 !py-1.5 text-xs sm:inline-flex" onClick={() => previewFestive(t.id)}><Icon name="visibility" className="text-xs" /> Preview</button>
+                <label className="flex shrink-0 items-center gap-2 self-center text-xs font-semibold text-on-surface-variant">
+                  <span className="hidden sm:inline">{on ? 'Auto' : 'Off'}</span>
+                  <span className="relative inline-flex">
+                    <input type="checkbox" role="switch" aria-label={`${t.name}: turn on automatically`} className="peer sr-only" checked={on} onChange={(e) => set({ disabled: e.target.checked ? cfg.disabled.filter((x) => x !== t.id) : [...cfg.disabled, t.id] })} />
+                    <span className="h-6 w-11 rounded-full bg-outline-variant transition peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-secondary-container" />
+                    <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
+                  </span>
+                </label>
+              </div>
+              {t.manualDates && (
+                <div className="mt-3 grid gap-2 border-t border-outline-variant/40 pt-3 sm:grid-cols-2">
+                  <div><label className="label" htmlFor={`${t.id}-start`}>Starts</label><input id={`${t.id}-start`} type="date" className="input" value={dates.start} onChange={(e) => set({ dates: { ...cfg.dates, [t.id]: { ...dates, start: e.target.value } } })} /></div>
+                  <div><label className="label" htmlFor={`${t.id}-end`}>Ends</label><input id={`${t.id}-end`} type="date" className="input" value={dates.end} onChange={(e) => set({ dates: { ...cfg.dates, [t.id]: { ...dates, end: e.target.value } } })} /></div>
+                  <p className="text-[11px] text-outline sm:col-span-2">Eid follows the moon sighting, so set the dates once they are announced.</p>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <p className="text-xs text-on-surface-variant">Preview shows a theme on this device only. Students can hide the greeting for the day.</p>
+    </div>
   )
 }

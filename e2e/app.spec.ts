@@ -191,18 +191,40 @@ test.describe('student', () => {
     await page.goto('/home')
     if (test.info().project.name === 'mobile') {
       await page.getByRole('button', { name: 'More' }).click()
-      for (const g of ['Community', 'Campus', 'SRC', 'Me']) await expect(page.getByRole('heading', { name: g, exact: true })).toBeVisible()
+      for (const g of ['Community', 'Campus', 'SRC', 'Services', 'Me']) await expect(page.getByRole('heading', { name: g, exact: true })).toBeVisible()
       await shot(page, 'more')
       await page.keyboard.press('Escape')
     } else {
       // Desktop: the sidebar carries the same groups.
-      for (const g of ['Community', 'Campus', 'SRC', 'Me']) await expect(page.getByRole('button', { name: g, exact: true })).toBeVisible()
+      for (const g of ['Community', 'Campus', 'SRC', 'Services', 'Me']) await expect(page.getByRole('button', { name: g, exact: true })).toBeVisible()
     }
-    for (const path of ['/community/marketplace', '/community/executives']) {
+    // Community has two tabs; Lost & Found and the Marketplace get their own title instead.
+    await page.goto('/community/executives')
+    await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link')).toHaveText(['Social Hub', 'Executives'])
+    await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link', { name: /executives/i }).and(page.locator('[aria-current="page"]'))).toBeVisible()
+    for (const [path, title] of [['/community/marketplace', 'Marketplace'], ['/community/lost-found', 'Lost & Found']]) {
       await page.goto(path)
-      await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link', { name: /marketplace|executives/i }).and(page.locator('[aria-current="page"]'))).toBeVisible()
+      await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+      await expect(page.getByRole('navigation', { name: 'Community' })).toHaveCount(0)
       await noHorizontalScroll(page)
     }
+
+    // Home keeps four quick actions next to the Student Portal card
+    await page.goto('/home')
+    await expect(page.locator('section', { has: page.getByRole('heading', { name: 'Quick Actions' }) }).getByRole('link')).toHaveCount(5)
+
+    // Data & SMS: live bundle list, network picked from the number, checkout hands over to ProfJero Connect
+    await page.goto('/connect')
+    await expect(page.getByRole('heading', { name: 'Data & SMS' })).toBeVisible()
+    await page.getByLabel('Phone number to receive data').fill('0241234567')
+    await expect(page.getByRole('radio', { name: /MTN/, checked: true })).toBeVisible()
+    await page.getByRole('radiogroup', { name: /bundles/ }).getByRole('radio').first().click()
+    const checkout = page.getByRole('link', { name: /checkout/i })
+    await expect(checkout).toHaveAttribute('href', /^https:\/\/profjeroconnect\.pages\.dev\/data\?network=MTN&bundle=[A-Za-z0-9_-]+&number=0241234567$/)
+    await expect(checkout).toHaveAttribute('target', '_blank')
+    await expect(page.getByRole('link', { name: /Send SMS/ })).toHaveAttribute('href', 'https://profjeroconnect.pages.dev/messaging/bulk-sms')
+    await noHorizontalScroll(page)
+    await shot(page, 'connect')
     await page.goto('/community/executives')
     await expect(page.getByText(/Executive profiles coming soon/)).toBeVisible()
     await page.goto('/settings')
@@ -264,12 +286,45 @@ test.describe('super admin', () => {
     await expect(page.getByRole('button', { name: 'New slide' })).toBeVisible()
     await page.goto('/admin?tab=cards')
     await expect(page.getByText('No card reports')).toBeVisible()
+    // Hostel requests load for admins (they used to fail with "permission denied for table profiles")
+    await page.goto('/admin?tab=bookings')
+    await expect(page.getByText('E2E test request, please ignore')).toBeVisible()
+    await expect(page.getByText(/Couldn.t load|permission denied/)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Approve' }).first().click()
+    await expect(page.getByRole('dialog', { name: 'Approve request' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await noHorizontalScroll(page)
+
+    // Phones and tablets pick sections from a side drawer; desktops get a sticky side nav.
+    if (test.info().project.name === 'mobile') {
+      await page.getByRole('button', { name: /Sections menu/ }).click()
+      const drawer = page.getByRole('dialog', { name: 'Admin Panel sections' })
+      await drawer.getByRole('button', { name: /Audit log/ }).click()
+      await expect(drawer).toHaveCount(0)
+      await expect(page).toHaveURL(/tab=audit/)
+    } else {
+      await page.getByRole('navigation', { name: /SRC administration sections/ }).getByRole('button', { name: /Audit log/ }).click()
+      await expect(page).toHaveURL(/tab=audit/)
+    }
+
     await page.goto('/dev')
     await expect(page.getByRole('heading', { name: 'Developer Dashboard' })).toBeVisible()
     await expect(page.getByText('Database size')).toBeVisible()
-    await expect(page.getByText('cctu-retention')).toBeVisible()
     await noHorizontalScroll(page)
     await shot(page, 'dev')
+    await page.goto('/dev?section=jobs')
+    await expect(page.getByText('cctu-retention')).toBeVisible()
+    await page.goto('/dev?section=activity')
+    await expect(page.getByText('Daily activity')).toBeVisible()
+    await noHorizontalScroll(page)
+    await page.goto('/dev?section=festive')
+    await expect(page.getByRole('switch', { name: 'Christmas: turn on automatically' })).toBeChecked()
+    await page.getByRole('button', { name: 'Preview' }).filter({ visible: true }).last().click()
+    await expect(page.getByRole('note', { name: 'Christmas greeting' })).toBeVisible()
+    await page.getByRole('button', { name: 'Close preview' }).click()
+    await expect(page.getByRole('note', { name: 'Christmas greeting' })).toHaveCount(0)
+    await noHorizontalScroll(page)
+    await shot(page, 'festive')
     expect(errors).toEqual([])
   })
 })

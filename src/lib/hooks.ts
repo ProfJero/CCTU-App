@@ -9,6 +9,7 @@ export interface Settings {
   student_portal_url?: string
   gpa_scale?: GradeBand[]
   support_contact?: { phone: string; email: string; whatsapp: string }
+  festive?: unknown
 }
 
 /** App settings change rarely: cache for 10 minutes. */

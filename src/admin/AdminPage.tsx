@@ -3,22 +3,23 @@ import clsx from 'clsx'
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
-import { Badge, ChipRow, EmptyState, ErrorState, Icon, PageHeader, SearchBox, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
+import { Badge, ChipRow, EmptyState, ErrorState, Icon, Modal, SearchBox, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
 import { api } from '../lib/api'
 import { friendlyError, supabase, unwrap } from '../lib/supabase'
 import type { Booking, Feedback, Role } from '../lib/types'
 import { formatDate, timeAgo } from '../lib/utils'
 import { FEEDBACK_TONE } from '../pages/Voice'
+import { ConsoleLayout, type ConsoleGroup } from '../components/Console'
 import { COLLECTIONS } from './config'
 import { CrudManager } from './CrudManager'
 import { BannersManager, CardReports, VerificationQueue } from './Extras'
 
 const OPS = [
   { key: 'overview', label: 'Overview', icon: 'space_dashboard' },
-  { key: 'verification', label: 'Verification', icon: 'verified_user' },
-  { key: 'feedback', label: 'SRC Voice inbox', icon: 'inbox' },
-  { key: 'bookings', label: 'Hostel requests', icon: 'bed' },
-  { key: 'reports', label: 'Moderation', icon: 'flag' },
+  { key: 'verification', label: 'Verification', icon: 'verified_user', count: 'pending_verification' },
+  { key: 'feedback', label: 'SRC Voice inbox', icon: 'inbox', count: 'open_feedback' },
+  { key: 'bookings', label: 'Hostel requests', icon: 'bed', count: 'pending_bookings' },
+  { key: 'reports', label: 'Moderation', icon: 'flag', count: 'open_reports' },
   { key: 'cards', label: 'Card reports', icon: 'qr_code' },
   { key: 'banners', label: 'Home slides', icon: 'slideshow' },
   { key: 'users', label: 'Users & roles', icon: 'manage_accounts' },
@@ -26,82 +27,99 @@ const OPS = [
   { key: 'audit', label: 'Audit log', icon: 'history' },
 ]
 
+const useOverview = () => useQuery({ queryKey: ['admin', 'overview'], staleTime: 60_000, queryFn: async () => unwrap(await supabase.rpc('admin_overview')) as Record<string, number> })
+
 export default function AdminPage() {
+  const { isSuperAdmin } = useAuth()
   const [params, setParams] = useSearchParams()
+  const overview = useOverview()
   const tab = params.get('tab') ?? 'overview'
   const collection = COLLECTIONS.find((c) => c.table === tab)
-  const all = [...OPS, ...COLLECTIONS.map((c) => ({ key: c.table, label: c.label, icon: c.icon }))]
-  const current = all.find((t) => t.key === tab) ?? OPS[0]
+  const groups: ConsoleGroup[] = [
+    { title: 'Operations', items: OPS.map((o) => ({ key: o.key, label: o.label, icon: o.icon, badge: o.count ? overview.data?.[o.count] : null })) },
+    { title: 'Content', items: COLLECTIONS.map((c) => ({ key: c.table, label: c.label, icon: c.icon })) },
+  ]
+  const known = groups.some((g) => g.items.some((i) => i.key === tab))
   return (
-    <div className="mx-auto max-w-7xl">
-      <PageHeader icon="admin_panel_settings" title="Admin Panel" subtitle="Manage content, respond to students and keep the community safe." />
-      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <nav className="no-scrollbar -mx-4 flex gap-1 overflow-x-auto px-4 lg:mx-0 lg:flex-col lg:overflow-visible lg:px-0" aria-label="Admin sections">
-          <p className="hidden px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-outline lg:block">Operations</p>
-          {OPS.map((t) => <TabButton key={t.key} t={t} active={tab === t.key} onClick={() => setParams({ tab: t.key })} />)}
-          <p className="hidden px-3 pb-1 pt-4 text-[10px] font-bold uppercase tracking-wider text-outline lg:block">Content</p>
-          {COLLECTIONS.map((c) => <TabButton key={c.table} t={{ key: c.table, label: c.label, icon: c.icon }} active={tab === c.table} onClick={() => setParams({ tab: c.table })} />)}
-        </nav>
-        <section className="min-w-0">
-          <h2 className="mb-4 flex items-center gap-2 text-lg font-extrabold text-primary"><Icon name={current.icon} /> {current.label}</h2>
-          {collection ? <CrudManager key={collection.table} c={collection} />
-            : tab === 'verification' ? <VerificationQueue />
-            : tab === 'cards' ? <CardReports />
-            : tab === 'banners' ? <BannersManager />
-            : tab === 'feedback' ? <FeedbackInbox />
-            : tab === 'bookings' ? <BookingRequests />
-            : tab === 'reports' ? <Reports />
-            : tab === 'users' ? <Users />
-            : tab === 'broadcast' ? <Broadcast />
-            : tab === 'audit' ? <Audit />
-            : <Overview go={(k) => setParams({ tab: k })} />}
-        </section>
-      </div>
-    </div>
-  )
-}
-
-function TabButton({ t, active, onClick }: { t: { key: string; label: string; icon: string }; active: boolean; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className={clsx('flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-semibold transition', active ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface-container-low')}>
-      <Icon name={t.icon} className="text-lg" /> {t.label}
-    </button>
+    <ConsoleLayout
+      label="SRC administration"
+      title="Admin Panel"
+      subtitle="Manage content, respond to students and keep the community safe."
+      icon="admin_panel_settings"
+      groups={groups}
+      active={known ? tab : 'overview'}
+      onSelect={(k) => setParams({ tab: k })}
+      actions={isSuperAdmin ? <Link to="/dev" className="btn-outline !py-2 text-xs"><Icon name="monitoring" className="text-sm" /> Developer</Link> : undefined}
+    >
+      {collection ? <CrudManager key={collection.table} c={collection} />
+        : tab === 'verification' ? <VerificationQueue />
+        : tab === 'cards' ? <CardReports />
+        : tab === 'banners' ? <BannersManager />
+        : tab === 'feedback' ? <FeedbackInbox />
+        : tab === 'bookings' ? <BookingRequests />
+        : tab === 'reports' ? <Reports />
+        : tab === 'users' ? <Users />
+        : tab === 'broadcast' ? <Broadcast />
+        : tab === 'audit' ? <Audit />
+        : <Overview go={(k) => setParams({ tab: k })} />}
+    </ConsoleLayout>
   )
 }
 
 // ---------------------------------------------------------------- overview
 function Overview({ go }: { go: (k: string) => void }) {
-  const { isSuperAdmin } = useAuth()
-  const q = useQuery({ queryKey: ['admin', 'overview'], staleTime: 60_000, queryFn: async () => unwrap(await supabase.rpc('admin_overview')) as Record<string, number> })
-  const tiles = [
+  const q = useOverview()
+  const attention = [
+    { k: 'pending_verification', label: 'Waiting for verification', icon: 'verified_user', to: 'verification' },
+    { k: 'id_disputes', label: 'Student ID disputes', icon: 'badge', to: 'verification' },
+    { k: 'open_feedback', label: 'Open SRC Voice issues', icon: 'inbox', to: 'feedback' },
+    { k: 'pending_bookings', label: 'Pending hostel requests', icon: 'bed', to: 'bookings' },
+    { k: 'open_reports', label: 'Open reports', icon: 'flag', to: 'reports' },
+  ]
+  const community = [
     { k: 'students', label: 'Registered students', icon: 'school', to: 'users' },
-    { k: 'pending_verification', label: 'Waiting for verification', icon: 'verified_user', to: 'verification', alert: true },
-    { k: 'id_disputes', label: 'Student ID disputes', icon: 'badge', to: 'verification', alert: true },
     { k: 'new_this_week', label: 'New this week', icon: 'person_add', to: 'users' },
-    { k: 'open_feedback', label: 'Open SRC Voice issues', icon: 'inbox', to: 'feedback', alert: true },
-    { k: 'pending_bookings', label: 'Pending hostel requests', icon: 'bed', to: 'bookings', alert: true },
-    { k: 'open_reports', label: 'Open reports', icon: 'flag', to: 'reports', alert: true },
     { k: 'posts_today', label: 'Posts today', icon: 'forum', to: '' },
     { k: 'open_lost_found', label: 'Open lost & found', icon: 'search', to: '' },
   ]
-  if (q.isLoading) return <Skeleton className="h-48" />
+  if (q.isLoading) return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{[1, 2, 3, 4, 5, 6].map((i) => <Skeleton key={i} className="h-28" />)}</div>
   if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
+  const waiting = attention.reduce((a, t) => a + (q.data?.[t.k] ?? 0), 0)
   return (
-    <>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+    <div className="space-y-6">
+      <div className={clsx('flex items-center gap-3 rounded-2xl border p-4', waiting ? 'border-secondary-container/70 bg-secondary-fixed/40' : 'border-[#15803d]/25 bg-[#15803d]/5')}>
+        <span className={clsx('grid h-10 w-10 shrink-0 place-items-center rounded-xl', waiting ? 'bg-secondary-container text-primary' : 'bg-[#15803d] text-white')}><Icon name={waiting ? 'notifications_active' : 'check'} /></span>
+        <div>
+          <p className="font-bold text-primary">{waiting ? `${waiting.toLocaleString()} item${waiting === 1 ? '' : 's'} need${waiting === 1 ? 's' : ''} attention` : 'All caught up'}</p>
+          <p className="text-xs text-on-surface-variant">{waiting ? 'Start with verification and SRC Voice: students are waiting on those.' : 'No pending verifications, requests or reports.'}</p>
+        </div>
+      </div>
+      <StatGroup title="Needs attention" tiles={attention} data={q.data} go={go} alert />
+      <StatGroup title="Community" tiles={community} data={q.data} go={go} />
+    </div>
+  )
+}
+
+function StatGroup({ title, tiles, data, go, alert }: { title: string; tiles: { k: string; label: string; icon: string; to: string }[]; data?: Record<string, number>; go: (k: string) => void; alert?: boolean }) {
+  return (
+    <section>
+      <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-outline">{title}</h3>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {tiles.map((t) => {
-          const n = q.data?.[t.k] ?? 0
+          const n = data?.[t.k] ?? 0
+          const hot = alert && n > 0
+          const Tag = t.to ? 'button' : 'div'
           return (
-            <button key={t.k} onClick={() => t.to && go(t.to)} className={clsx('card p-4 text-left', t.to && 'hover:shadow-md', t.alert && n > 0 && 'ring-2 ring-secondary-container')}>
-              <Icon name={t.icon} className="text-primary" />
-              <p className="mt-2 text-3xl font-black text-primary">{n.toLocaleString()}</p>
-              <p className="text-xs text-on-surface-variant">{t.label}</p>
-            </button>
+            <Tag key={t.k} {...(t.to ? { type: 'button' as const, onClick: () => go(t.to) } : {})} className={clsx('group relative flex flex-col rounded-2xl border bg-white p-4 text-left shadow-sm transition', t.to && 'hover:-translate-y-0.5 hover:shadow-md', hot ? 'border-secondary-container' : 'border-outline-variant/50')}>
+              <span className={clsx('grid h-9 w-9 place-items-center rounded-xl', hot ? 'bg-secondary-container text-primary' : 'bg-surface-container-low text-primary')}><Icon name={t.icon} className="text-base" /></span>
+              <span className="mt-3 text-[28px] font-black leading-none tabular-nums text-primary">{n.toLocaleString()}</span>
+              <span className="mt-1 text-xs leading-snug text-on-surface-variant">{t.label}</span>
+              {t.to && <Icon name="arrow_forward" className="absolute right-3 top-4 text-xs text-outline opacity-0 transition group-hover:opacity-100" />}
+            </Tag>
           )
         })}
       </div>
-      {isSuperAdmin && <Link to="/dev" className="btn-outline mt-5 inline-flex"><Icon name="monitoring" className="text-base" /> Open developer dashboard</Link>}
-    </>
+    </section>
   )
 }
 
@@ -163,57 +181,90 @@ function FeedbackItem({ f }: { f: AdminFeedback }) {
 }
 
 // ---------------------------------------------------------------- bookings
-type AdminBooking = Booking & { user?: { full_name: string; student_id: string | null } | null }
+interface AdminBooking {
+  id: string; hostel_id: string; hostel_name: string | null; user_id: string; full_name: string | null; student_id: string | null
+  room_type: string | null; message: string | null; phone: string | null; status: Booking['status']; admin_note: string | null; created_at: string
+}
+const BOOKING_TONE: Record<Booking['status'], 'green' | 'red' | 'gold' | 'grey'> = { approved: 'green', declined: 'red', pending: 'gold', waitlisted: 'gold', cancelled: 'grey' }
+const ACTION_COPY: Record<'approved' | 'waitlisted' | 'declined', { title: string; button: string; hint: string }> = {
+  approved: { title: 'Approve request', button: 'Approve', hint: 'e.g. room number, when to pay and who to see on arrival' },
+  waitlisted: { title: 'Move to waitlist', button: 'Waitlist', hint: 'e.g. expected date a room may free up' },
+  declined: { title: 'Decline request', button: 'Decline', hint: 'e.g. the hostel is full for this semester' },
+}
+
 function BookingRequests() {
   const qc = useQueryClient()
   const toast = useToast()
   const [status, setStatus] = useState('pending')
+  const [acting, setActing] = useState<{ b: AdminBooking; s: 'approved' | 'waitlisted' | 'declined' } | null>(null)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
   const q = useQuery({
     queryKey: ['admin', 'bookings', status],
     staleTime: 60_000,
-    queryFn: async () => {
-      let b = supabase.from('hostel_bookings').select('*, hostel:hostels(name), user:profiles!bookings_user_profile_fk(full_name,student_id)').order('created_at', { ascending: false }).limit(100)
-      if (status !== 'all') b = b.eq('status', status)
-      return unwrap(await b) as AdminBooking[]
-    },
+    queryFn: async () => unwrap(await supabase.rpc('admin_list_bookings', { p_status: status, p_limit: 100 })) as AdminBooking[],
   })
-  async function act(b: AdminBooking, s: Booking['status']) {
-    const note = s === 'cancelled' ? null : window.prompt('Optional note to the student (e.g. room number, payment instructions):', b.admin_note ?? '')
-    if (note === null && s !== 'cancelled' && !window.confirm(`Mark as ${s} without a note?`)) return
-    const { error } = await supabase.from('hostel_bookings').update({ status: s, admin_note: note || b.admin_note }).eq('id', b.id)
+  function open(b: AdminBooking, s: 'approved' | 'waitlisted' | 'declined') { setNote(b.admin_note ?? ''); setActing({ b, s }) }
+  async function confirmAction(e: FormEvent) {
+    e.preventDefault()
+    if (!acting) return
+    setBusy(true)
+    const { error } = await supabase.from('hostel_bookings').update({ status: acting.s, admin_note: note.trim() || null }).eq('id', acting.b.id)
+    setBusy(false)
     if (error) return toast(friendlyError(error), true)
-    toast(`Request ${s} — student notified`)
+    toast(`Request ${acting.s}. The student has been notified.`)
+    setActing(null)
     void qc.invalidateQueries({ queryKey: ['admin'] })
   }
   return (
     <>
       <div className="mb-4"><ChipRow value={status} onChange={setStatus} options={['pending', 'waitlisted', 'approved', 'declined', 'cancelled', 'all'].map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))} /></div>
-      {q.isLoading && <Skeleton className="h-40" />}
+      {q.isLoading && <div className="space-y-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-28" />)}</div>}
       {q.error && <ErrorState error={q.error} retry={() => q.refetch()} />}
-      {q.data?.length === 0 && <EmptyState icon="bed" title="No requests" />}
+      {q.data?.length === 0 && <EmptyState icon="bed" title={status === 'all' ? 'No hostel requests yet' : `No ${status} requests`}>Requests students send from the Hostels page appear here.</EmptyState>}
       <div className="space-y-3">
         {q.data?.map((b) => (
-          <div key={b.id} className="card p-4">
+          <article key={b.id} className="rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="font-bold text-primary">{b.hostel?.name}</h3>
-                <p className="text-xs text-on-surface-variant">{b.user?.full_name} ({b.user?.student_id ?? '—'}) • {b.room_type ?? 'Any room'} • <a className="font-semibold text-primary" href={`tel:${b.phone}`}>{b.phone}</a></p>
-                <p className="text-[11px] text-outline">{formatDate(b.created_at)}</p>
+              <div className="min-w-0">
+                <h3 className="font-bold text-primary">{b.hostel_name ?? 'Hostel removed'}</h3>
+                <p className="mt-0.5 text-sm text-on-surface-variant">{b.full_name ?? 'Deleted account'} <span className="text-outline">• {b.student_id ?? 'no student ID'}</span></p>
               </div>
-              <Badge tone={b.status === 'approved' ? 'green' : b.status === 'declined' ? 'red' : 'gold'}>{b.status}</Badge>
+              <Badge tone={BOOKING_TONE[b.status]}>{b.status}</Badge>
             </div>
-            {b.message && <p className="mt-2 text-sm">“{b.message}”</p>}
-            {b.admin_note && <p className="mt-1 text-xs text-on-surface-variant">Note: {b.admin_note}</p>}
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
+              <div><dt className="text-outline">Room</dt><dd className="font-semibold">{b.room_type ?? 'Any room'}</dd></div>
+              <div><dt className="text-outline">Phone</dt><dd className="font-semibold">{b.phone ? <a className="text-primary underline-offset-2 hover:underline" href={`tel:${b.phone}`}>{b.phone}</a> : '—'}</dd></div>
+              <div><dt className="text-outline">Sent</dt><dd className="font-semibold">{formatDate(b.created_at)}</dd></div>
+            </dl>
+            {b.message && <p className="mt-3 rounded-xl bg-surface-container-low p-3 text-sm">“{b.message}”</p>}
+            {b.admin_note && <p className="mt-2 text-xs text-on-surface-variant"><b>Note to student:</b> {b.admin_note}</p>}
             {['pending', 'waitlisted'].includes(b.status) && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button className="btn-navy !py-1.5 text-xs" onClick={() => act(b, 'approved')}>Approve</button>
-                {b.status === 'pending' && <button className="btn-outline !py-1.5 text-xs" onClick={() => act(b, 'waitlisted')}>Waitlist</button>}
-                <button className="btn-ghost !py-1.5 text-xs text-error" onClick={() => act(b, 'declined')}>Decline</button>
+              <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant/40 pt-3">
+                <button type="button" className="btn-navy !py-2 text-xs" onClick={() => open(b, 'approved')}><Icon name="check" className="text-xs" /> Approve</button>
+                {b.status === 'pending' && <button type="button" className="btn-outline !py-2 text-xs" onClick={() => open(b, 'waitlisted')}>Waitlist</button>}
+                <button type="button" className="btn-ghost !py-2 text-xs text-error" onClick={() => open(b, 'declined')}>Decline</button>
               </div>
             )}
-          </div>
+          </article>
         ))}
       </div>
+      <Modal open={!!acting} onClose={() => setActing(null)} title={acting ? ACTION_COPY[acting.s].title : ''}>
+        {acting && (
+          <form onSubmit={confirmAction} className="space-y-3 p-5">
+            <p className="text-sm text-on-surface-variant"><b className="text-primary">{acting.b.full_name ?? 'Student'}</b> • {acting.b.hostel_name}</p>
+            <div>
+              <label className="label" htmlFor="booking-note">Note to the student (optional)</label>
+              <textarea id="booking-note" className="input h-24" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder={ACTION_COPY[acting.s].hint} />
+              <p className="mt-1 text-[11px] text-outline">The student gets a notification with this note.</p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={() => setActing(null)}>Cancel</button>
+              <button className={acting.s === 'declined' ? 'btn-outline !border-error !text-error' : 'btn-navy'} disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : ACTION_COPY[acting.s].button}</button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </>
   )
 }
@@ -457,20 +508,29 @@ function Audit() {
   if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
   if (!q.data?.length) return <EmptyState icon="history" title="No admin activity yet" />
   return (
-    <div className="card overflow-x-auto">
-      <table className="w-full text-left text-xs">
-        <thead><tr className="border-b border-outline-variant text-[10px] uppercase text-outline"><th className="p-3">When</th><th className="p-3">Action</th><th className="p-3">Table</th><th className="p-3">Details</th></tr></thead>
+    <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-white shadow-sm">
+      <table className="hidden w-full text-left text-xs md:table">
+        <thead><tr className="border-b border-outline-variant bg-surface-container-low/60 text-[10px] uppercase tracking-wider text-outline"><th className="p-3">When</th><th className="p-3">Action</th><th className="p-3">Table</th><th className="p-3">Details</th></tr></thead>
         <tbody>
           {q.data.map((a) => (
-            <tr key={a.id} className="border-b border-outline-variant/30 align-top">
-              <td className="whitespace-nowrap p-3">{timeAgo(a.created_at)}</td>
-              <td className="p-3 font-bold">{a.action}</td>
-              <td className="p-3">{a.target_table}</td>
+            <tr key={a.id} className="border-b border-outline-variant/30 align-top last:border-0">
+              <td className="whitespace-nowrap p-3 text-on-surface-variant">{timeAgo(a.created_at)}</td>
+              <td className="p-3 font-bold text-primary">{a.action}</td>
+              <td className="p-3 font-mono text-[11px]">{a.target_table}</td>
               <td className="max-w-md truncate p-3 font-mono text-[10px] text-on-surface-variant" title={JSON.stringify(a.details)}>{a.details?.title ?? a.details?.name ?? JSON.stringify(a.details)?.slice(0, 120)}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      <ul className="divide-y divide-outline-variant/40 md:hidden">
+        {q.data.map((a) => (
+          <li key={a.id} className="p-3 text-xs">
+            <div className="flex items-baseline justify-between gap-2"><b className="text-primary">{a.action}</b><span className="shrink-0 text-outline">{timeAgo(a.created_at)}</span></div>
+            {a.target_table && <p className="font-mono text-[11px] text-on-surface-variant">{a.target_table}</p>}
+            <p className="mt-0.5 break-all font-mono text-[10px] text-outline">{a.details?.title ?? a.details?.name ?? JSON.stringify(a.details)?.slice(0, 120)}</p>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

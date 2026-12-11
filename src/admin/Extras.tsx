@@ -303,12 +303,13 @@ export function CardReports() {
     staleTime: 60_000,
     queryFn: async () => unwrap(await supabase.rpc('admin_list_card_reports', { p_status: status, p_limit: 50 })) as CardReport[],
   })
-  async function setLinks(r: CardReport, disabled: boolean) {
-    const reason = disabled ? window.prompt('Reason (the student will see this):', r.reason)?.trim() : null
-    if (disabled && !reason) return
+  const [off, setOff] = useState<CardReport | null>(null)
+  const [reason, setReason] = useState('')
+  async function setLinks(r: CardReport, disabled: boolean, why: string | null = null) {
     try {
-      unwrap(await supabase.rpc('admin_set_card_links', { p_user: r.card_user_id, p_disabled: disabled, p_reason: reason }))
+      unwrap(await supabase.rpc('admin_set_card_links', { p_user: r.card_user_id, p_disabled: disabled, p_reason: why }))
       toast(disabled ? 'Links switched off' : 'Links switched back on')
+      setOff(null)
       void qc.invalidateQueries({ queryKey: ['admin'] })
     } catch (e) { toast(friendlyError(e), true) }
   }
@@ -337,12 +338,27 @@ export function CardReports() {
             <div className="mt-3 flex flex-wrap gap-2">
               {r.links_disabled
                 ? <button className="btn-outline !py-1.5 text-xs" onClick={() => setLinks(r, false)}>Switch links back on</button>
-                : <button className="btn-danger !py-1.5 text-xs" onClick={() => setLinks(r, true)}>Switch off links</button>}
+                : <button className="btn-danger !py-1.5 text-xs" onClick={() => { setReason(r.reason); setOff(r) }}>Switch off links</button>}
               {r.status === 'open' && <button className="btn-outline !py-1.5 text-xs" onClick={() => dismiss(r)}>Dismiss</button>}
             </div>
           </div>
         ))}
       </div>
+      <Modal open={!!off} onClose={() => setOff(null)} title="Switch off card links">
+        {off && (
+          <form className="space-y-3 p-5" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length >= 3) void setLinks(off, true, reason.trim()) }}>
+            <p className="text-sm text-on-surface-variant">People who scan <b className="text-primary">{off.full_name}</b>’s card will no longer be sent to their links.</p>
+            <div>
+              <label className="label" htmlFor="card-off-reason">Reason (the student will see this)</label>
+              <textarea id="card-off-reason" className="input h-20" required minLength={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn-ghost" onClick={() => setOff(null)}>Cancel</button>
+              <button className="btn-danger">Switch off links</button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </>
   )
 }

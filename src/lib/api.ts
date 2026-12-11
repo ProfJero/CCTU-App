@@ -15,7 +15,10 @@ async function call<T>(path: string, init: RequestInit = {}, auth = false): Prom
   return body as T
 }
 
+import type { BundleList } from './connect'
+
 export const api = {
+  connectBundles: () => call<BundleList>('/connect/bundles'),
   health: () => call<Record<string, unknown>>('/health'),
   studentLogin: (studentId: string, password: string) =>
     call<{ access_token: string; refresh_token: string }>('/auth/student-login', {

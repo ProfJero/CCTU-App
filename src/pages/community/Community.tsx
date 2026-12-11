@@ -21,12 +21,23 @@ export function CommunityRedirect() {
 
 /** Layout for /community/*: a tab bar where every tab is a real route. */
 export default function CommunityLayout() {
-  const marketOn = useFeature('marketplace')
+  const { pathname } = useLocation()
   useEffect(() => { track('page_community') }, [])
-  const tabs = [SOCIAL, LOST_FOUND, ...(marketOn ? [MARKET] : []), EXECUTIVES]
+  // Only the Social Hub and Executives are tabs; Lost & Found and the
+  // Marketplace open from More / the sidebar and get their own title instead.
+  const tabs = [SOCIAL, EXECUTIVES]
+  const solo = [LOST_FOUND, MARKET].find((t) => pathname.startsWith(t.to))
   return (
     <div className="mx-auto max-w-5xl">
-      <nav aria-label="Community" className="no-scrollbar mx-auto mb-5 flex max-w-2xl gap-1 overflow-x-auto rounded-xl bg-surface-container-low p-1">
+      {solo ? (
+        <div className="mb-5 flex items-center gap-3">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary text-secondary-container"><Icon name={solo.icon} /></span>
+          <div className="min-w-0">
+            <h1 className="text-xl font-extrabold text-primary md:text-2xl">{solo.label}</h1>
+            <p className="text-sm text-on-surface-variant">{solo.desc}</p>
+          </div>
+        </div>
+      ) : <nav aria-label="Community" className="no-scrollbar mx-auto mb-5 flex max-w-2xl gap-1 overflow-x-auto rounded-xl bg-surface-container-low p-1">
         {tabs.map((t) => (
           <NavLink
             key={t.to}
@@ -37,7 +48,7 @@ export default function CommunityLayout() {
             {t.label}
           </NavLink>
         ))}
-      </nav>
+      </nav>}
       <Suspense fallback={<div className="grid place-items-center py-10"><Spinner /></div>}>
         <Outlet />
       </Suspense>

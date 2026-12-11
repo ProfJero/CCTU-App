@@ -33,6 +33,7 @@ describe('nav', () => {
     expect(labels.Community).toEqual(['Social Hub', 'Lost & Found', 'Marketplace', 'Clubs'])
     expect(labels.Campus).toEqual(['Events', 'Hostels', 'Directory', 'Documents'])
     expect(labels.SRC).toEqual(['SRC Voice', 'Executives'])
+    expect(labels.Services).toEqual(['Data & SMS'])
     expect(labels.Me).toEqual(['Profile & ID', 'Tasks', 'Settings'])
     expect(PRIMARY.length).toBeLessThanOrEqual(4)
   })

@@ -12,6 +12,7 @@
  *   GET  /api/push/key               VAPID public key for PushManager.subscribe()
  *   POST /api/push/broadcast         send one page of an admin push broadcast
  *   GET  /api/dev/usage              Cloudinary usage for the developer dashboard (super admin)
+ *   GET  /api/connect/bundles        ProfJero Connect data bundles (public price list, cached 5 min)
  *
  * Cron (every 2 minutes): deliver queued personal pushes from push_outbox.
  */
@@ -34,11 +35,13 @@ import {
   json,
   readJson,
   roleAtLeast,
+  sanitizeBundles,
   sha256Hex,
 } from './lib'
 import { newBatch, sendPush, type PushOutcome, type VapidConfig } from './webpush'
 
-const VERSION = '1.1.0'
+const VERSION = '1.2.0'
+const CONNECT_BUNDLES = 'https://profjero-sms-api-prod.amoakob947.workers.dev/public/data/bundles'
 const PUSH_PAGE = 20 // well under the free plan's 50 subrequests and 10 ms CPU per invocation
 
 async function limited(rl: Env['LOGIN_RL'], key: string) {
@@ -330,6 +333,24 @@ async function devUsage(req: Request, env: Env) {
   return json(out)
 }
 
+async function connectBundles() {
+  const cache = (caches as unknown as { default: Cache }).default
+  const key = new Request('https://cctu-cache.internal/connect/bundles')
+  const hit = await cache.match(key)
+  if (hit) return new Response(hit.body, hit)
+  let upstream: unknown
+  try {
+    const r = await fetch(CONNECT_BUNDLES, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(6000) })
+    if (!r.ok) return json({ error: 'Bundles are unavailable right now' }, 502)
+    upstream = await r.json()
+  } catch {
+    return json({ error: 'Bundles are unavailable right now' }, 502)
+  }
+  const res = json(sanitizeBundles(upstream), 200, { 'Cache-Control': 'public, max-age=300' })
+  await cache.put(key, res.clone())
+  return res
+}
+
 async function health(env: Env) {
   const started = Date.now()
   let supabase = 'down'
@@ -387,6 +408,9 @@ export default {
           break
         case 'GET /api/dev/usage':
           res = await devUsage(req, env)
+          break
+        case 'GET /api/connect/bundles':
+          res = await connectBundles()
           break
         default:
           res = json({ error: 'Not found' }, 404)

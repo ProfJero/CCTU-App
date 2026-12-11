@@ -59,6 +59,22 @@
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 .sheet-up { animation: sheet-up 260ms cubic-bezier(.2,.9,.3,1) both; }
 
+.drawer-in { animation: drawer-in 240ms cubic-bezier(.2,.9,.3,1) both; }
+.fade-in { animation: fade-in 200ms ease-out both; }
+@keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Festive themes: a light shower that runs once, then stops. */
+.festive-particle { position: absolute; top: -24px; animation: festive-fall var(--dur, 9s) linear var(--delay, 0s) 1 both; will-change: transform; }
+@keyframes festive-fall {
+  0% { transform: translate3d(0, -24px, 0) rotate(0deg); opacity: 0; }
+  10% { opacity: var(--alpha, .9); }
+  85% { opacity: var(--alpha, .9); }
+  100% { transform: translate3d(var(--drift, 30px), 105vh, 0) rotate(var(--spin, 240deg)); opacity: 0; }
+}
+.festive-ribbon { background-size: 200% 100%; }
+
 @media (prefers-reduced-motion: reduce) {
+  .festive-particle { display: none !important; }
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }

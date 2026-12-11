@@ -7,6 +7,7 @@ import { useSettings } from '../lib/hooks'
 import { supabase, unwrap } from '../lib/supabase'
 import type { Notification } from '../lib/types'
 import { haptic, timeAgo } from '../lib/utils'
+import { FestiveLayer } from './Festive'
 import { InstallPrompt, InstallSheetItem } from './InstallPrompt'
 import { GROUPS, isActivePath, MARKET, PRIMARY, SOCIAL, STAFF, type NavItem } from './nav'
 import { Avatar, Icon, Spinner } from './ui'
@@ -391,6 +392,7 @@ export function AppShell() {
         </div>
       </header>
 
+      <FestiveLayer />
       {maintenance?.enabled && (
         <div className="bg-secondary-fixed px-4 py-2 text-center text-xs font-semibold text-secondary">
           <Icon name="construction" className="mr-1 align-middle text-base" />{maintenance.message}

@@ -147,3 +147,30 @@ export const bearer = (req: Request) => {
 
 export const clientIp = (req: Request) =>
   req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown'
+
+export interface Bundle { id: string; network: string; networkKey: string; size: string; label: string; price: number; order: number }
+export interface BundleList { bundles: Bundle[]; networks: string[]; checkoutEnabled: boolean; checkoutMessage: string | null }
+
+const str = (v: unknown, max = 60) => (typeof v === 'string' ? v.trim().slice(0, max) : typeof v === 'number' ? String(v) : '')
+
+/** Keep only the fields the app shows from ProfJero Connect's public price list. */
+export function sanitizeBundles(raw: unknown): BundleList {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const list = Array.isArray(o.bundles) ? o.bundles.slice(0, 200) : []
+  const bundles: Bundle[] = []
+  for (const b of list) {
+    if (!b || typeof b !== 'object') continue
+    const r = b as Record<string, unknown>
+    const id = str(r.id, 80)
+    const network = str(r.network, 30)
+    const price = Number(r.sellPriceGhs)
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !network || !Number.isFinite(price) || price <= 0 || price > 10000) continue
+    const networkKey = str(r.networkKey, 30).replace(/[^A-Za-z0-9_-]/g, '') || network.replace(/[^A-Za-z0-9_-]/g, '')
+    bundles.push({ id, network, networkKey, size: str(r.size, 30), label: str(r.label, 80) || str(r.size, 30), price: Math.round(price * 100) / 100, order: Number(r.displayOrder) || 0 })
+  }
+  bundles.sort((a, b) => a.networkKey.localeCompare(b.networkKey) || a.order - b.order || a.price - b.price)
+  const keys = new Set(bundles.map((b) => b.networkKey))
+  const listed = Array.isArray(o.networks) ? o.networks.map((n) => str(n, 30)).filter((n) => keys.has(n)) : []
+  const networks = [...new Set([...listed, ...keys])]
+  return { bundles, networks, checkoutEnabled: o.checkoutEnabled !== false, checkoutMessage: str(o.checkoutMessage, 300) || null }
+}

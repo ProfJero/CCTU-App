@@ -15,6 +15,7 @@ export interface NavGroup {
 export const SOCIAL: NavItem = { to: '/community/social', label: 'Social Hub', icon: 'forum', desc: 'Posts, polls and campus chatter' }
 export const LOST_FOUND: NavItem = { to: '/community/lost-found', label: 'Lost & Found', icon: 'search', desc: 'Report or find lost items' }
 export const MARKET: NavItem = { to: '/community/marketplace', label: 'Marketplace', icon: 'storefront', desc: 'Buy and sell with students' }
+export const CONNECT: NavItem = { to: '/connect', label: 'Data & SMS', icon: 'signal', desc: 'Buy data bundles, send bulk SMS' }
 export const EXECUTIVES: NavItem = { to: '/community/executives', label: 'Executives', icon: 'diversity_3', desc: 'Meet your SRC leaders' }
 
 /** The phone bottom bar (More is added by the shell). */
@@ -48,6 +49,11 @@ export const GROUPS: NavGroup[] = [
       { to: '/voice', label: 'SRC Voice', icon: 'support_agent', desc: 'Raise a concern, track replies' },
       EXECUTIVES,
     ],
+  },
+  {
+    id: 'services',
+    title: 'Services',
+    items: [CONNECT],
   },
   {
     id: 'me',

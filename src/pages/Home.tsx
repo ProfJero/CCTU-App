@@ -103,16 +103,12 @@ function QuickActions() {
   const settings = useSettings()
   const qc = useQueryClient()
   const portal = safeUrl(settings.data?.student_portal_url) ?? 'https://sip.cctu.edu.gh/'
+  // Four shortcuts only; everything else lives in More and the sidebar.
   const actions = [
-    { to: '/community/social', icon: 'forum', title: 'Social Hub', sub: 'Community feed' },
-    { to: '/community/marketplace', icon: 'storefront', title: 'Marketplace', sub: 'Buy & sell' },
-    { to: '/toolkit', icon: 'terminal', title: 'Toolkit', sub: 'GPA & Schedule' },
-    { to: '/hostels', icon: 'home_work', title: 'Hostels', sub: 'Booking & Info' },
-    { to: '/documents', icon: 'description', title: 'SRC Docs', sub: 'Policies & Forms' },
+    { to: '/connect', icon: 'signal', title: 'Data & SMS', sub: 'Bundles & bulk SMS' },
     { to: '/events', icon: 'event', title: 'Events', sub: 'RSVP & Calendar' },
     { to: '/voice', icon: 'support_agent', title: 'SRC Voice', sub: 'Raise a concern' },
-    { to: '/community/lost-found', icon: 'search', title: 'Lost & Found', sub: 'Report items' },
-    { to: '/toolkit/gpa', icon: 'calculate', title: 'GPA Calc', sub: 'Plan your CGPA' },
+    { to: '/community/marketplace', icon: 'storefront', title: 'Marketplace', sub: 'Buy & sell' },
   ]
   return (
     <section className="mb-7">
