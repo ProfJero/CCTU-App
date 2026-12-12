@@ -3,9 +3,9 @@ import clsx from 'clsx'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ConsoleLayout, type ConsoleGroup } from '../components/Console'
-import { previewFestive } from '../components/Festive'
+import { LogoAccentArt, previewFestive } from '../components/Festive'
 import { Badge, ChipRow, EmptyState, ErrorState, Icon, Skeleton, Spinner, useConfirm, useToast } from '../components/ui'
-import { activeTheme, FESTIVE_THEMES, festiveConfig, isDue, nextStart, type FestiveConfig, type FestiveTheme } from '../lib/festive'
+import { activeTheme, customRange, FESTIVE_THEMES, festiveConfig, isDue, nextStart, upcoming, type FestiveConfig } from '../lib/festive'
 import { api } from '../lib/api'
 import type { Settings } from '../lib/hooks'
 import { friendlyError, supabase, unwrap } from '../lib/supabase'
@@ -402,20 +402,25 @@ function FestiveSection() {
   })
   const [draft, setDraft] = useState<FestiveConfig | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
   if (q.isLoading) return <Skeleton className="h-60" />
   if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />
   const cfg = draft ?? festiveConfig(q.data)
   const set = (p: Partial<FestiveConfig>) => setDraft({ ...cfg, ...p })
+  const setDates = (id: string, r: { start: string; end: string } | null) => {
+    const dates = { ...cfg.dates }
+    if (r) dates[id] = r
+    else delete dates[id]
+    set({ dates })
+  }
   const now = new Date()
   const live = activeTheme(now, cfg)
-  const upcoming = FESTIVE_THEMES
-    .filter((t) => !cfg.disabled.includes(t.id))
-    .map((t) => ({ t, at: nextStart(t, now, cfg) }))
-    .filter((x): x is { t: FestiveTheme; at: Date } => !!x.at && x.at > now)
-    .sort((a, b) => a.at.getTime() - b.at.getTime())[0]
+  const next = upcoming(now, cfg, 3)
+  const fmt = (x: Date) => formatDate(x, { day: 'numeric', month: 'short', year: 'numeric' })
+  const short = (x: Date) => formatDate(x, { day: 'numeric', month: 'short' })
 
   async function save() {
-    for (const t of FESTIVE_THEMES.filter((x) => x.manualDates)) {
+    for (const t of FESTIVE_THEMES) {
       const r = cfg.dates[t.id]
       if (r && (r.start || r.end) && (!r.start || !r.end || r.end < r.start)) return toast(`${t.name}: set a start and an end date (end on or after start)`, true)
     }
@@ -423,26 +428,53 @@ function FestiveSection() {
     const { error } = await supabase.from('app_settings').upsert({ key: 'festive', value: cfg, is_public: true })
     setBusy(false)
     if (error) return toast(friendlyError(error), true)
-    toast('Festive settings saved')
+    toast('Festive settings saved. Everyone sees them within 10 minutes.')
     setDraft(null)
+    setEditing(null)
     void qc.invalidateQueries({ queryKey: ['settings'] })
     void qc.invalidateQueries({ queryKey: ['dev', 'festive'] })
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-outline-variant/50 bg-white p-4 shadow-sm">
-        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-white shadow-inner" style={{ background: live?.ribbon ?? '#c3c6cf' }}><Icon name={live?.icon ?? 'celebration'} /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-outline">Showing now</p>
-          <p className="font-bold text-primary">{live ? `${live.name}${cfg.force ? ' (switched on by hand)' : ''}` : 'No theme'}</p>
-          <p className="text-xs text-on-surface-variant">{upcoming ? `Next: ${upcoming.t.name} on ${formatDate(upcoming.at, { day: 'numeric', month: 'short', year: 'numeric' })}` : 'No upcoming themes'}</p>
+      {/* Status */}
+      <div className="overflow-hidden rounded-2xl border border-outline-variant/50 bg-white shadow-sm">
+        <div className="relative flex flex-wrap items-center gap-4 p-4 text-white sm:p-5" style={{ background: live?.ribbon ?? 'linear-gradient(100deg,#001e40,#003366)' }}>
+          <span className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/25">
+            <span className="grid h-10 w-10 place-items-center overflow-hidden rounded-xl bg-primary-container shadow"><img src="/images/logo.png" alt="" className="h-full w-full object-contain p-1.5" /></span>
+            {live && <span className="absolute left-2 top-2"><span className="relative block h-10 w-10"><LogoAccentArt accent={live.accent} /></span></span>}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-white/70">Showing to everyone now</p>
+            <p className="text-lg font-extrabold">{live ? live.name : 'No theme right now'}</p>
+            <p className="text-xs text-white/80">{cfg.force ? 'Switched on by hand. It stays on until you change “Show a theme now”.' : cfg.auto ? 'Automatic: themes switch on and off by themselves on their dates.' : 'Automatic mode is off: no theme shows unless you pick one below.'}</p>
+          </div>
+          <button className="btn-gold w-full sm:w-auto" onClick={save} disabled={busy || !draft}>{busy ? <Spinner className="h-4 w-4" /> : draft ? 'Save changes' : 'Saved'}</button>
         </div>
-        <button className="btn-navy" onClick={save} disabled={busy || !draft}>{busy ? <Spinner className="h-4 w-4" /> : 'Save changes'}</button>
+        <div className="p-4 sm:p-5">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-outline">Coming up{cfg.auto ? ', switching on by itself' : ''}</p>
+          {next.length === 0 ? <p className="mt-2 text-sm text-on-surface-variant">Nothing scheduled.</p> : (
+            <ol className="mt-3 grid gap-2 sm:grid-cols-3">
+              {next.map(({ theme: t, start }) => {
+                const days = Math.ceil((start.getTime() - now.getTime()) / 86_400_000)
+                return (
+                  <li key={t.id} className="flex items-center gap-3 rounded-xl bg-surface-container-low p-3">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-white" style={{ background: t.ribbon }}><Icon name={t.icon} className="text-xs" /></span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-primary">{t.name}</p>
+                      <p className="text-[11px] text-on-surface-variant">{short(start)} • in {days} day{days === 1 ? '' : 's'}</p>
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </div>
       </div>
 
+      {/* Controls */}
       <div className="grid gap-3 md:grid-cols-2">
-        <Toggle label="Turn themes on when they are due" hint="Each theme switches itself on and off on its dates." on={cfg.auto} set={(v) => set({ auto: v })} />
+        <Toggle label="Turn themes on automatically when due" hint="Each theme switches on at midnight on its first day and off after its last day. Open apps re-check every few minutes." on={cfg.auto} set={(v) => set({ auto: v })} />
         <Toggle label="Falling decorations" hint="A short shower once per visit. Never shown to people who prefer reduced motion." on={cfg.particles} set={(v) => set({ particles: v })} />
       </div>
       <div className="rounded-xl bg-surface-container-low p-3">
@@ -453,24 +485,32 @@ function FestiveSection() {
         </select>
       </div>
 
+      {/* Themes */}
       <ul className="space-y-2">
         {FESTIVE_THEMES.map((t) => {
           const on = !cfg.disabled.includes(t.id)
           const due = isDue(t, now, cfg)
           const at = nextStart(t, now, cfg)
+          const custom = customRange(t, cfg)
           const dates = cfg.dates[t.id] ?? { start: '', end: '' }
+          const open = t.manualDates || editing === t.id || !!cfg.dates[t.id]
           return (
             <li key={t.id} className="rounded-2xl border border-outline-variant/50 bg-white p-3 shadow-sm sm:p-4">
               <div className="flex items-start gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl" style={{ background: t.ribbon, color: t.ink }}><Icon name={t.icon} className="text-sm" /></span>
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white" style={{ background: t.ribbon }}><Icon name={t.icon} className="text-sm" /></span>
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 font-bold text-primary">{t.name} {due && <Badge tone="green">due now</Badge>}</p>
-                  <p className="text-xs text-on-surface-variant">{t.when}{at && !due ? ` • next ${formatDate(at, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}</p>
-                  <button type="button" className="mt-1.5 inline-flex items-center gap-1 rounded-lg text-xs font-bold text-secondary hover:underline sm:hidden" onClick={() => previewFestive(t.id)}><Icon name="visibility" className="text-xs" /> Preview</button>
+                  <p className="flex flex-wrap items-center gap-2 font-bold text-primary">{t.name} {due && on && <Badge tone="green">showing</Badge>}{!on && <Badge tone="grey">off</Badge>}</p>
+                  <p className="text-xs text-on-surface-variant">
+                    {custom ? `Your dates: ${short(custom[0])} – ${fmt(custom[1])}` : t.when}
+                    {at && !due ? ` • next ${fmt(at)}` : ''}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+                    <button type="button" className="inline-flex items-center gap-1 text-xs font-bold text-secondary hover:underline" onClick={() => previewFestive(t.id)}><Icon name="visibility" className="text-xs" /> Preview</button>
+                    {!t.manualDates && !open && <button type="button" className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline" onClick={() => setEditing(t.id)}><Icon name="event" className="text-xs" /> Change dates</button>}
+                  </div>
                 </div>
-                <button type="button" className="btn-ghost hidden !px-3 !py-1.5 text-xs sm:inline-flex" onClick={() => previewFestive(t.id)}><Icon name="visibility" className="text-xs" /> Preview</button>
                 <label className="flex shrink-0 items-center gap-2 self-center text-xs font-semibold text-on-surface-variant">
-                  <span className="hidden sm:inline">{on ? 'Auto' : 'Off'}</span>
+                  <span className="hidden sm:inline">{on ? 'Automatic' : 'Off'}</span>
                   <span className="relative inline-flex">
                     <input type="checkbox" role="switch" aria-label={`${t.name}: turn on automatically`} className="peer sr-only" checked={on} onChange={(e) => set({ disabled: e.target.checked ? cfg.disabled.filter((x) => x !== t.id) : [...cfg.disabled, t.id] })} />
                     <span className="h-6 w-11 rounded-full bg-outline-variant transition peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-secondary-container" />
@@ -478,18 +518,21 @@ function FestiveSection() {
                   </span>
                 </label>
               </div>
-              {t.manualDates && (
+              {open && (
                 <div className="mt-3 grid gap-2 border-t border-outline-variant/40 pt-3 sm:grid-cols-2">
-                  <div><label className="label" htmlFor={`${t.id}-start`}>Starts</label><input id={`${t.id}-start`} type="date" className="input" value={dates.start} onChange={(e) => set({ dates: { ...cfg.dates, [t.id]: { ...dates, start: e.target.value } } })} /></div>
-                  <div><label className="label" htmlFor={`${t.id}-end`}>Ends</label><input id={`${t.id}-end`} type="date" className="input" value={dates.end} onChange={(e) => set({ dates: { ...cfg.dates, [t.id]: { ...dates, end: e.target.value } } })} /></div>
-                  <p className="text-[11px] text-outline sm:col-span-2">Eid follows the moon sighting, so set the dates once they are announced.</p>
+                  <div><label className="label" htmlFor={`${t.id}-start`}>Starts</label><input id={`${t.id}-start`} type="date" className="input" value={dates.start} onChange={(e) => setDates(t.id, { ...dates, start: e.target.value })} /></div>
+                  <div><label className="label" htmlFor={`${t.id}-end`}>Ends</label><input id={`${t.id}-end`} type="date" className="input" value={dates.end} onChange={(e) => setDates(t.id, { ...dates, end: e.target.value })} /></div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+                    <p className="text-[11px] text-outline">{t.manualDates ? 'Eid follows the moon sighting, so set the dates once they are announced.' : `These dates replace the usual ones (${t.when}) until they pass.`}</p>
+                    {!t.manualDates && <button type="button" className="text-xs font-bold text-error hover:underline" onClick={() => { setDates(t.id, null); setEditing(null) }}>Use usual dates</button>}
+                  </div>
                 </div>
               )}
             </li>
           )
         })}
       </ul>
-      <p className="text-xs text-on-surface-variant">Preview shows a theme on this device only. Students can hide the greeting for the day.</p>
+      <p className="text-xs text-on-surface-variant">Preview shows a theme on this device only. Students can hide the greeting for the day; the lights and logo decoration stay until the theme ends.</p>
     </div>
   )
 }

@@ -7,7 +7,7 @@ import { useSettings } from '../lib/hooks'
 import { supabase, unwrap } from '../lib/supabase'
 import type { Notification } from '../lib/types'
 import { haptic, timeAgo } from '../lib/utils'
-import { FestiveLayer } from './Festive'
+import { FestiveGarland, FestiveLayer, FestiveLogoAccent, FestiveProvider, useFestive } from './Festive'
 import { InstallPrompt, InstallSheetItem } from './InstallPrompt'
 import { GROUPS, isActivePath, MARKET, PRIMARY, SOCIAL, STAFF, type NavItem } from './nav'
 import { Avatar, Icon, Spinner } from './ui'
@@ -15,8 +15,11 @@ import { Avatar, Icon, Spinner } from './ui'
 export function Logo({ small }: { small?: boolean }) {
   return (
     <Link to="/home" className="flex items-center gap-2.5" aria-label="CCTU SRC home">
-      <span className={clsx('grid place-items-center overflow-hidden rounded-xl bg-primary-container shadow', small ? 'h-9 w-9' : 'h-10 w-10')}>
-        <img src="/images/logo.png" alt="" className="h-full w-full object-contain p-1.5" />
+      <span className="relative">
+        <span className={clsx('grid place-items-center overflow-hidden rounded-xl bg-primary-container shadow', small ? 'h-9 w-9' : 'h-10 w-10')}>
+          <img src="/images/logo.png" alt="" className="h-full w-full object-contain p-1.5" />
+        </span>
+        <FestiveLogoAccent small={small} />
       </span>
       <span className="text-base font-extrabold tracking-tight text-primary md:text-lg">CCTU SRC</span>
     </Link>
@@ -260,6 +263,8 @@ function Sidebar() {
   const qc = useQueryClient()
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const navRef = useRef<HTMLElement>(null)
+  const festive = useFestive()
+  const festiveGarland = !!festive?.theme && festive.theme.garland !== 'none'
   const box = useSlidingIndicator(navRef, [pathname, collapsed, staff.length])
   const toggle = (id: string) => setCollapsed((c) => {
     const next = { ...c, [id]: !c[id] }
@@ -289,8 +294,9 @@ function Sidebar() {
   }
   return (
     <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-surface-container bg-white px-4 py-5 lg:flex">
+      <FestiveGarland count={5} className="absolute inset-x-0 top-[62px]" />
       <Logo />
-      <nav ref={navRef} className="relative mt-6 flex-1 space-y-0.5 overflow-y-auto pr-1" aria-label="Main">
+      <nav ref={navRef} className={clsx('relative flex-1 space-y-0.5 overflow-y-auto pr-1', festiveGarland ? 'mt-9' : 'mt-6')} aria-label="Main">
         {box && <span aria-hidden="true" className="side-indicator absolute left-0 right-1 top-0 rounded-xl bg-primary-container shadow-sm" style={{ transform: `translateY(${box.top}px)`, height: box.height }} />}
         {main.map(link)}
         {groups.map((g) => (
@@ -377,6 +383,7 @@ export function AppShell() {
 
   const maintenance = settings.data?.maintenance
   return (
+    <FestiveProvider>
     <div className="min-h-dvh lg:pl-64">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:shadow">Skip to content</a>
       <Sidebar />
@@ -384,6 +391,7 @@ export function AppShell() {
       <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b border-surface-container bg-white/90 px-4 backdrop-blur md:h-16 md:px-6">
         <div className="lg:hidden"><Logo small /></div>
         <div className="hidden text-sm font-semibold text-on-surface-variant lg:block">Cape Coast Technical University · Students’ Representative Council</div>
+        <FestiveGarland className="absolute inset-x-0 top-full" />
         <div className="flex items-center gap-1">
           <NotificationBell />
           <Link to="/profile" aria-label="My profile" className="ml-1 lg:hidden">
@@ -416,5 +424,6 @@ export function AppShell() {
       <MoreSheet open={more} onClose={() => setMore(false)} />
       <InstallPrompt />
     </div>
+    </FestiveProvider>
   )
 }

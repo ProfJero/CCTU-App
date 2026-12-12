@@ -72,9 +72,20 @@
   85% { opacity: var(--alpha, .9); }
   100% { transform: translate3d(var(--drift, 30px), 105vh, 0) rotate(var(--spin, 240deg)); opacity: 0; }
 }
-.festive-ribbon { background-size: 200% 100%; }
+/* Greeting banner: a slow diagonal sheen over the theme gradient. */
+.festive-sheen { background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.13) 45%, transparent 60%); background-size: 250% 100%; animation: festive-sheen 9s ease-in-out infinite; }
+@keyframes festive-sheen { 0% { background-position: 120% 0; } 60%, 100% { background-position: -120% 0; } }
+/* Garland bulbs glow and twinkle out of step with each other. */
+.festive-bulb { filter: drop-shadow(0 0 3px var(--c)) drop-shadow(0 0 6px var(--c)); animation: festive-twinkle 2.4s ease-in-out var(--d, 0s) infinite; }
+@keyframes festive-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+.festive-garland { height: 30px; }
+/* Logo accents drop in once. */
+.festive-accent { animation: festive-drop 600ms cubic-bezier(.3,1.4,.5,1) both; transform-origin: 50% 100%; }
+@keyframes festive-drop { from { opacity: 0; translate: 0 -8px; } to { opacity: 1; translate: 0 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   .festive-particle { display: none !important; }
+  .festive-bulb { animation: none !important; opacity: 1 !important; }
+  .festive-sheen { animation: none !important; background: none; }
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }

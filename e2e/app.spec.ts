@@ -200,7 +200,7 @@ test.describe('student', () => {
     }
     // Community has two tabs; Lost & Found and the Marketplace get their own title instead.
     await page.goto('/community/executives')
-    await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link')).toHaveText(['Social Hub', 'Executives'])
+    await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link')).toHaveText(['Executives', 'Social Hub'])
     await expect(page.getByRole('navigation', { name: 'Community' }).getByRole('link', { name: /executives/i }).and(page.locator('[aria-current="page"]'))).toBeVisible()
     for (const [path, title] of [['/community/marketplace', 'Marketplace'], ['/community/lost-found', 'Lost & Found']]) {
       await page.goto(path)

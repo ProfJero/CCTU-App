@@ -25,7 +25,7 @@ export default function CommunityLayout() {
   useEffect(() => { track('page_community') }, [])
   // Only the Social Hub and Executives are tabs; Lost & Found and the
   // Marketplace open from More / the sidebar and get their own title instead.
-  const tabs = [SOCIAL, EXECUTIVES]
+  const tabs = [EXECUTIVES, SOCIAL]
   const solo = [LOST_FOUND, MARKET].find((t) => pathname.startsWith(t.to))
   return (
     <div className="mx-auto max-w-5xl">
